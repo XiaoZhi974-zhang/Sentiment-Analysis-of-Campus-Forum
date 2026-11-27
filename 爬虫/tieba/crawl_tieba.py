@@ -37,9 +37,12 @@ from urllib.parse import quote
 import requests
 from bs4 import BeautifulSoup
 
-from shudong.sanitize import remove_sensitive
-from shudong.storage import Database, print_db_stats
-from shudong.winssl import trust_windows_ca
+# 允许直接运行本脚本（py tieba/crawl_tieba.py）时找到上级目录的 common 包
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from common.sanitize import remove_sensitive
+from common.storage import Database, print_db_stats
+from common.winssl import trust_windows_ca
 
 BASE = "https://tieba.baidu.com"
 DEFAULT_UA = (

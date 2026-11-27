@@ -23,7 +23,10 @@ from urllib.parse import urlsplit
 import requests
 from bs4 import BeautifulSoup
 
-from shudong.winssl import trust_windows_ca
+# 允许直接运行本脚本（py tools/probe.py）时找到上级目录的 common 包
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from common.winssl import trust_windows_ca
 
 DEFAULT_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "

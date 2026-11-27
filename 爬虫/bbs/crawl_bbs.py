@@ -30,8 +30,11 @@ from pathlib import Path
 
 import requests
 
-from shudong.storage import Database, print_db_stats
-from shudong.winssl import trust_windows_ca
+# 允许直接运行本脚本（py bbs/crawl_bbs.py）时找到上级目录的 common 包
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from common.storage import Database, print_db_stats
+from common.winssl import trust_windows_ca
 
 DEFAULT_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
