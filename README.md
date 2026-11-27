@@ -1,77 +1,128 @@
-# 面向校园论坛情感分析的网络通信与可靠数据获取系统
+# 校园论坛数据采集（软件工程大作业）
 
-> 软件工程 + 计算机网络课程大作业 ｜ 4 人小组 ｜ 2026 年秋季学期
+采集校园社群公开数据，存入 SQLite，作为课程项目的数据来源：
 
-## 一、项目简介
+- **百度贴吧「中央财经大学吧」**：[crawl_tieba.py](crawl_tieba.py) — 帖子 + 楼层回复
+- **高校 BBS（北邮人论坛 / 水木社区）**：[crawl_bbs.py](crawl_bbs.py) — 主题帖（标题+作者+时间+正文）
 
-系统从模拟校园论坛获取帖子数据，在不可靠网络（丢包/损坏/延迟）条件下可靠地采集入库，对帖子进行情感分析，并且接入我们网页的线上心理系统，对可能出现心理问题的用户进行监督与分析。心理咨询 agent 与心理状态分析 agent 由前端实现，后端提供 AI API 接入。
+（原目标「中财树洞」小程序需要抓包才能拿到接口，因不可行改用以上替代数据源。）
 
-本项目是计算机网络课程的实现类作业，交付可运行系统，不含实验数据采集类任务。
+## 文件说明
 
-## 二、系统组成
+| 文件 | 作用 |
+| --- | --- |
+| [crawl_tieba.py](crawl_tieba.py) | 贴吧采集：帖子列表 + 楼层回复 -> SQLite |
+| [crawl_bbs.py](crawl_bbs.py) | 高校 BBS 采集：公开 RSS 主题索引 -> SQLite |
+| [probe.py](probe.py) | 调试探针：下载页面 HTML 存到 `probe/`，用于排查解析问题 |
+| [shudong/](shudong/) | 工具包：SQLite 入库、身份字段脱敏、Windows 证书库适配 |
+| [requirements.txt](requirements.txt) | 依赖清单 |
+| `data/*.db` | 采集数据（SQLite），由脚本自动创建 |
 
-### 计算机网络部分（`计算机网络/`）
+## 安装
 
-- **模拟校园论坛服务器**：HTTP 分页接口、`ETag`/`304`、`gzip`、限流、模拟新帖、故障注入（丢包/损坏/延迟/断连）
-- **HTTP 可靠获取**：断点续传、指数退避重试、连接复用
-- **自定义可靠传输协议（RDT）**：在 UDP 之上实现停等 / GBN / SR 三种模式（界面可切换），滑动窗口、超时重传、CRC32 校验
-- **传输过程可视化**：滑动窗口动画、传输事件时间线、本次传输统计
-
-### 软件工程部分（`软件工程/`）
-
-- **后端服务**：FastAPI、WebSocket 实时推送、采集任务编排、AI API 代理、SQLAlchemy
-- **前端网页**：情感总览、采集控制台、协议可视化、帖子详情、心理监督看板、心理咨询对话页
-- **Agent**：心理状态分析 agent、心理咨询 agent（前端实现，经后端 AI 代理调用）
-- **测试**：pytest 单元测试与集成测试
-- **项目文档**：按《文档编写指南.doc》的模板产出
-
-## 三、目录结构
-
-```text
-.
-├── 计算机网络/                    # 计算机网络部分：协议、采集、模拟服务器
-│   ├── forum_server/             # 模拟校园论坛服务器（含故障注入）
-│   │   └── data/                 # 前端/数据负责人交付的种子数据
-│   ├── collector/                # 采集器：HTTP 可靠获取 + RDT 协议
-│   │   └── rdt/                  # UDP 之上的自定义可靠传输协议
-│   └── docs/                     # 协议规格说明书
-├── 软件工程/                      # 软件工程部分：后端、前端、测试、文档
-│   ├── backend/                  # FastAPI 后端（REST / WS / 任务编排 / AI API 代理）
-│   ├── frontend/                 # 网页前端（Tailwind + ECharts，CDN 引入）
-│   ├── tests/                    # 单元测试与集成测试
-│   └── docs/                     # 需求、架构、详细设计、测试、使用/安装文档
-├── 文档编写指南.doc               # 课程文档编写参考指南（17 类文档模板）
-├── 出卷系统案例1.ppt              # 设计方法参考案例（结构化分析）
-├── 分工方案.md                    # 小组分工与周计划
-├── CLAUDE.md                     # AI 协作约定（文档同步规则）
-└── README.md
+```powershell
+py -m pip install -r requirements.txt
 ```
 
-## 四、文档维护规则（AI 与全体成员必须遵守）
+## 使用
 
-1. 每次修改工程（代码、接口、数据库、协议）后，必须按《文档编写指南.doc》的要求，同步更新相关文档的对应内容，不得让文档落后于代码。
-2. 代码变更与文档的对照关系：
+```powershell
+# 试采 10 个帖子
+py .\crawl_tieba.py --kw 中央财经大学 --max-threads 10
 
-| 变更内容 | 必须更新的文档 |
-|---|---|
-| 功能需求新增/修改/删除 | `软件工程/docs/01-用户需求报告.md`、`02-需求规格说明书.md` |
-| 接口、数据库表、模块结构变化 | `软件工程/docs/03-架构设计说明书.md` |
-| 模块实现、RDT 协议字段/状态机、Agent 输出结构变化 | `软件工程/docs/04-详细设计说明书.md`、`计算机网络/docs/协议规格说明书.md` |
-| 新增测试用例、修复缺陷 | `软件工程/docs/05-测试报告.md` |
-| 操作方式、部署方式变化 | `软件工程/docs/06-使用手册.md`、`07-安装手册.md` |
+# 正式采集（默认 2 个列表页、最多 20 个帖子）
+py .\crawl_tieba.py --kw 中央财经大学 --max-pages 5 --max-threads 100
 
-3. 每份文档都必须维护「版本更新记录」表，每次更新追加一行（版本号、维护者、维护日期、维护纪要）。
-4. 文档章节结构必须遵循《文档编写指南.doc》对应章节，不得自创结构。
-5. 提交前自查：文档与代码不一致视为不合格提交。
+# 查看已入库数据概况（不发网络请求）
+py .\crawl_tieba.py --stats --db data\tieba.db
 
-## 五、分工与进度
+# 换其他校园贴吧
+py .\crawl_tieba.py --kw 北京大学 --max-threads 50 --db data\pku.db
+```
 
-见 [分工方案.md](分工方案.md)。
+### 参数
 
-## 六、开发约定
+| 参数 | 默认 | 说明 |
+| --- | --- | --- |
+| `--kw` | 中央财经大学 | 贴吧名 |
+| `--max-pages` | 2 | 列表页数，每页约 30 个帖子 |
+| `--max-threads` | 20 | 最多采集多少个帖子（断点续采按新增计数） |
+| `--thread-pages` | 1 | 每个帖子最多翻几页楼层 |
+| `--delay` | 1.5 | 请求间隔秒数（带随机抖动），请保持克制 |
+| `--db` | data/tieba.db | 数据库路径 |
+| `--keep-sensitive` | 关 | 默认删除手机号等身份字段 |
+| `--stats` | - | 只看数据库概况，不采集 |
 
-- 技术栈：Python 3.11 + FastAPI + SQLAlchemy + SQLite；前端原生 HTML + Tailwind CDN + ECharts CDN
-- 依赖安装优先使用国内镜像（清华/阿里）
-- Git：`main` 为保护分支，功能开发走 `feature/xxx` 分支
-- 提交信息使用中文，格式：`模块: 做了什么`
-- AI API Key 只存放在后端环境变量，前端不接触密钥
+## 实现要点
+
+- 贴吧网页版已改成 JS 渲染，直接抓取拿不到数据；本脚本使用 **WAP 版页面**（`tieba.baidu.com/mo/q/...`），服务器直接渲染 HTML，无需登录。
+- 列表分页参数 `pn` 是**偏移量**：每页 30 条，第 N 页 = `1 + (N-1)*30`（例如第 3 页 pn=61）。
+- 数据映射：主题帖 -> `posts` 表（content=主楼内容，raw_json 含标题等原始字段）；楼层 -> `comments` 表（comment_id="帖子id:楼层号"）。原始 JSON 整条保存，字段提取失败不丢数据。
+
+## 限流与断点续采
+
+贴吧对短时间大量请求会临时 403 限流：
+
+- 脚本遇到 403 会自动退避重试（10~60 秒）；连续失败会停下来并提示。
+- **等 5~10 分钟直接重跑即可**：已入库的帖子自动跳过，从断点继续，不会重复采集。
+- 想显著降低被限流的概率：浏览器登录贴吧后 F12 → Network → 任意请求 → 复制 `Cookie` 请求头的值：
+
+```powershell
+$env:TIEBA_COOKIE = "把复制的 Cookie 粘贴到这里"
+```
+
+带上登录 Cookie 后，个别被登录墙挡住的回复楼层也能采到。
+
+## 数据查看
+
+```sql
+-- 用任意 SQLite 工具打开 data\tieba.db，例如：
+SELECT content, author, post_time, reply_num FROM posts ORDER BY reply_num DESC LIMIT 10;
+SELECT COUNT(*) FROM comments WHERE post_id = '10977946138';
+```
+
+也可以直接读 `posts.raw_json`（含标题、回复数等全部原始字段，默认已删除手机号等身份字段）。
+
+## 解析失败时
+
+脚本会把疑似异常的页面自动保存到 `probe/` 目录；也可以手动：
+
+```powershell
+py .\probe.py "https://tieba.baidu.com/mo/q/m?kw=中央财经大学&pn=1" list
+py .\probe.py "https://tieba.baidu.com/mo/q/m?kz=帖子id" thread
+```
+
+打开 `probe/` 里的 HTML 核对页面结构是否变化。
+
+## 高校 BBS 采集（crawl_bbs.py）
+
+北邮人论坛和水木社区同用 nForum 系统，公开提供 RSS 主题索引（description 里含主帖正文）。**楼层回复无法匿名获取**（水木帖子页有游客验证码、北邮人页面是登录墙），只采主题帖。
+
+```powershell
+# 北邮人论坛（默认采全部 7 个 feed：十大热门/工作/推荐/焦点/失物招领/公告/祝福）
+py .\crawl_bbs.py --site byr
+
+# 北邮人论坛：只采部分 feed
+py .\crawl_bbs.py --site byr --feeds topten,job,recommend
+
+# 水木社区：按版面（默认大学生活 CampusLife）
+py .\crawl_bbs.py --site newsmth --boards CampusLife,AdvancedEdu,Single,PieLove,FamilyLife
+
+# 查看概况
+py .\crawl_bbs.py --site byr --stats
+py .\crawl_bbs.py --site newsmth --stats
+```
+
+**支持站点**（2026-11-25 可用性实测）：
+
+| 站点 | 状态 |
+| --- | --- |
+| 北邮人论坛 bbs.byr.cn | ✅ 可采（RSS 7 个 feed，已采 56 帖含正文） |
+| 水木社区 newsmth.net | ✅ 可采（版面 RSS，已采 100 帖含正文） |
+
+## 合规声明
+
+- 本工具**只用于课程作业（软件工程大作业）**，仅采集公开可见内容，不做任何绕过登录、验证码、签名校验或访问控制的事。
+- 默认限速 1.5 秒/请求并带随机抖动，请只采集完成作业所需的数据量，避免给服务器造成压力。
+- 贴吧内容属于用户生成内容：只用于课程学习分析，不要公开传播、不要用于识别发帖人。
+- 落盘时默认删除手机号等直接身份字段；只有在明确获授权且确有必要时才使用 `--keep-sensitive`。
