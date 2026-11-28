@@ -1,33 +1,68 @@
 # 后端服务（backend）
 
-负责人：成员 4 ｜ 技术栈：FastAPI + SQLAlchemy + SQLite
+负责人：成员 4 ｜ 技术栈：FastAPI + Python 标准库 `sqlite3` + `httpx`
 
-## 规划接口
+## 启动
 
-| 方法 | 路径 | 说明 |
+```bash
+cd 软件工程/backend
+pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
+uvicorn main:app --host 127.0.0.1 --port 8000
+```
+
+首次启动会自动建表并写入 20 条演示帖子，同时按环境变量自动拉起探针。
+浏览器访问 `http://127.0.0.1:8000/` 即进入前端首页（后端同时托管 `../frontend`）。
+
+## 环境变量
+
+| 变量 | 默认 | 说明 |
 |---|---|---|
-| POST | `/api/tasks` | 创建采集任务（协议模式、故障参数） |
-| GET | `/api/tasks` | 任务列表与状态 |
-| POST | `/api/tasks/{id}/pause`、`/resume` | 暂停 / 恢复任务 |
-| GET | `/api/posts?page=&size=&label=` | 帖子查询（支持情感标签过滤） |
-| GET | `/api/stats/sentiment` | 情感统计聚合 |
-| POST | `/api/analysis/results` | 前端 agent 提交分析结果 |
-| GET | `/api/risk/users` | 心理风险用户列表（供线上心理系统接入） |
-| POST | `/api/ai/chat` | AI API 代理（心理咨询 / 心理状态分析 agent 使用，支持流式） |
-| WS | `/ws/progress` | 任务进度与协议事件实时推送 |
+| `PROBE_AUTOSTART` | `1` | 启动时自动拉起探针；设为 `0` 可关闭 |
+| `PROBE_SOURCE` | `smth` | 探针数据源：`smth` / `baidu` / `mock` |
+| `PROBE_INTERVAL` | `20` | 探针轮询间隔（秒） |
+| `AI_API_KEY` | 空 | 配置后启用真实大模型，否则使用本地规则回复 |
+| `AI_BASE_URL` | `https://api.deepseek.com/v1` | OpenAI 兼容接口地址 |
+| `AI_MODEL` | `deepseek-chat` | 模型名称 |
 
-## 目录约定
+## 目录
 
 | 文件 | 职责 |
 |---|---|
-| `main.py` | FastAPI 应用、路由、静态页托管 |
-| `models.py` | SQLAlchemy 模型（posts、crawl_tasks、transfer_events、analysis_results、chat_logs、risk_flags） |
-| `ws.py` | WebSocket 连接管理与事件广播 |
-| `services/task_manager.py` | 任务编排：以子进程调用 `计算机网络/collector/cli.py`，解析 JSON Lines 事件 |
-| `services/ai_proxy.py` | AI API 代理：转发 LLM 请求，密钥存服务端环境变量 |
+| `main.py` | FastAPI 应用、REST 路由、SSE、WebSocket、静态页托管 |
+| `db.py` | SQLite 存取：帖子、预约、情感统计 |
+| `services/sentiment.py` | 中文关键词情感分析、风险分级、危机识别 |
+| `services/probe_manager.py` | 探针子进程管理：读取 JSON Lines、分析、入库、广播 |
+| `services/ws.py` | WebSocket 连接管理与广播 |
+| `services/ai_proxy.py` | AI 代理：OpenAI 兼容流式调用 + 本地规则兜底 |
+| `services/doctors.py` | 心理老师名录与可预约时段（模拟） |
+| `services/seed.py` | 首次启动写入演示帖子 |
+| `data/app.db` | SQLite 数据库（已 gitignore，运行时生成） |
 
-与计算机网络部分的解耦方式：子进程 + JSON Lines 标准输出，不跨目录 import。
+## API
 
-心理分析不在此实现：心理状态分析 agent 与心理咨询 agent 在前端实现，后端只负责代理转发与结果存储。
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/health` | 服务健康、帖子数、WS 连接数、AI 是否启用、探针状态 |
+| GET | `/api/probe/status` | 探针运行状态 |
+| POST | `/api/probe/start` | 启动探针，body `{source, interval}` |
+| POST | `/api/probe/stop` | 停止探针 |
+| GET | `/api/posts?limit=&sentiment=&risk=&source=` | 帖子查询与筛选 |
+| POST | `/api/posts/{id}/risk` | 标记风险等级，body `{risk_level}` |
+| GET | `/api/stats/sentiment?hours=12` | 情感/风险统计与按小时序列 |
+| GET | `/api/doctors` | 心理老师与可预约时段 |
+| GET | `/api/appointments?student_name=&limit=` | 预约查询 |
+| POST | `/api/appointments` | 创建预约（校验时段冲突，重复返回 409） |
+| POST | `/api/ai/check` | 文本情感分析 + 危机识别 |
+| POST | `/api/ai/chat` | AI 对话，`text/event-stream` 流式输出 |
+| WS | `/ws/feed` | 帖子、探针状态、错误事件实时推送 |
 
-（待实现）
+## 数据表
+
+- `posts`：`id, source, external_id, author, title, content, url, published_at, sentiment, score, keywords(JSON), risk_level, reason, created_at`，`UNIQUE(source, external_id)` 用于去重。
+- `appointments`：`id, doctor_id, doctor_name, student_name, contact, slot, reason, status, created_at`。
+
+## 安全约定
+
+- AI API Key 只从后端环境变量读取，前端永远拿不到密钥。
+- 未配置 Key 或调用失败时自动切换本地规则回复，保证演示可用。
+- 探针与后端通过子进程 + JSON Lines 解耦，不跨目录 import。

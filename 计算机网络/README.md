@@ -1,35 +1,42 @@
 # 计算机网络部分
 
-本目录承载"网络通信与可靠数据获取"的全部实现，对应知识点：应用层协议设计、可靠数据传输（停等/GBN/SR）、滑动窗口、超时重传、流量控制、UDP、HTTP 缓存与断点续传、差错校验。
+本目录承载"网络通信与可靠数据获取"的实现，对应知识点：HTTP 条件请求（ETag / Last-Modified / 304）、字符集协商与解码、超时与指数退避重连、JSON Lines 流式事件、数据去重。
 
-本课程为**实现类**作业，不包含实验数据采集与分析报告。
+本课程为**实现类**作业，交付可运行系统，不包含实验数据采集与分析报告。
 
 ## 模块划分
 
 | 目录/文件 | 职责 | 负责人 |
 |---|---|---|
-| `forum_server/` | 模拟校园论坛服务器：分页 API、评论/板块、ETag/304、gzip、限流、模拟新帖、故障注入 | 成员 3 |
-| `forum_server/data/` | 论坛种子数据（2000+ 帖子与评论） | 成员 1 |
-| `collector/http_client.py` | HTTP 可靠获取：分页增量、断点续传、指数退避、连接复用 | 成员 3 |
-| `collector/rdt/` | UDP 之上的自定义可靠传输协议（停等/GBN/SR、CRC32、滑动窗口） | 成员 2 |
-| `collector/cli.py` | 采集器命令行入口，供后端以子进程方式调用 | 成员 3 |
-| `docs/` | 协议规格说明书 | 成员 2 |
+| `probe/probe.py` | 实时探针：抓取校园墙公开数据，按 JSON Lines 输出事件，供后端消费 | 成员 3 |
+| `docs/协议规格说明书.md` | 探针 HTTP 交互协议、事件协议与去重/退避策略 | 成员 2 |
+| `collector/` | v3.1 规划的 HTTP 采集器与 RDT 传输，本期不启用，保留目录与历史设计 | 成员 2 / 3 |
+| `forum_server/` | v3.1 规划的模拟论坛服务器，本期不启用 | 成员 3 |
 
-## 与其他部分的关系
+> 计网交付在 2026-11-28 调整为「实时探针」：直接抓取真实公开站点，实时驱动网站数据更新。
+> 原 RDT 设计保留在协议说明书附录中，作为后续可选的可靠性传输演示。
 
-- 数据流向：`forum_server` → `collector` → 结果 → `软件工程/backend` 入库与展示
-- 通过 HTTP API / 文件 / 标准输出（JSON Lines）解耦，不跨目录直接 import
+## 数据源
 
-## 端口约定
-
-| 服务 | 端口 | 协议 |
+| source | 地址 | 说明 |
 |---|---|---|
-| 模拟论坛服务器 | 8001 | HTTP/1.1 |
-| RDT 传输 | 9000 | UDP |
+| `smth` | `https://www.newsmth.net/nForum/rss/topten` | 水木社区十大热门 RSS，GB2312 编码 |
+| `baidu` | `https://top.baidu.com/api/board?platform=wise&tab=realtime` | 百度热搜 JSON，UTF-8 |
+| `mock` | 内置 20 条校园文案 | 离线演示，随机产生 2–4 条 |
 
-## RDT 传输链路
+## 运行
 
-1. 采集器经 HTTP 从论坛服务器下载数据集文件
-2. RDT 发送端把该文件经 UDP 发给接收端（三种模式可切换）
-3. 丢包/损坏由发送端的故障注入器按概率制造
-4. 接收端以 SHA-256 与原始文件比对，验证完整性
+```bash
+cd 计算机网络/probe
+python probe.py --source smth --interval 20          # 持续轮询
+python probe.py --source baidu --interval 30 --once  # 只抓一次
+python probe.py --source mock --interval 5           # 离线演示
+```
+
+事件格式与字段见 [probe/README.md](probe/README.md) 与 [docs/协议规格说明书.md](docs/协议规格说明书.md)。
+
+## 与软件工程部分的关系
+
+- 后端 `services/probe_manager.py` 以子进程方式启动探针，读取其标准输出（JSON Lines）。
+- 后端负责情感分析、入库、WebSocket 广播；计网与软工两部分不跨目录 import。
+- 探针默认直连（忽略系统代理），必要时使用 `--proxy http://127.0.0.1:7897`。

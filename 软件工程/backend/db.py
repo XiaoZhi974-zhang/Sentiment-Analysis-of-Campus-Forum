@@ -1,0 +1,256 @@
+# -*- coding: utf-8 -*-
+"""SQLite 存取层：帖子、预约、统计。"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import datetime, timedelta
+from pathlib import Path
+
+DB_PATH = Path(__file__).resolve().parent / "data" / "app.db"
+DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+
+
+def now_iso() -> str:
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def get_conn() -> sqlite3.Connection:
+    conn = sqlite3.connect(DB_PATH, timeout=10)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    return conn
+
+
+def init_db() -> None:
+    with get_conn() as conn:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS posts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                source TEXT NOT NULL,
+                external_id TEXT NOT NULL,
+                author TEXT,
+                title TEXT NOT NULL,
+                content TEXT,
+                url TEXT,
+                published_at TEXT,
+                sentiment TEXT NOT NULL,
+                score REAL NOT NULL DEFAULT 0,
+                keywords TEXT NOT NULL DEFAULT '[]',
+                risk_level TEXT NOT NULL DEFAULT 'low',
+                reason TEXT,
+                created_at TEXT NOT NULL,
+                UNIQUE(source, external_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_posts_created ON posts(created_at);
+            CREATE INDEX IF NOT EXISTS idx_posts_sentiment ON posts(sentiment);
+            CREATE INDEX IF NOT EXISTS idx_posts_risk ON posts(risk_level);
+
+            CREATE TABLE IF NOT EXISTS appointments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                doctor_id TEXT NOT NULL,
+                doctor_name TEXT NOT NULL,
+                student_name TEXT NOT NULL,
+                contact TEXT,
+                slot TEXT NOT NULL,
+                reason TEXT,
+                status TEXT NOT NULL DEFAULT '已预约',
+                created_at TEXT NOT NULL
+            );
+            """
+        )
+
+
+def _row_to_post(row: sqlite3.Row) -> dict:
+    post = dict(row)
+    try:
+        post["keywords"] = json.loads(post.get("keywords") or "[]")
+    except ValueError:
+        post["keywords"] = []
+    return post
+
+
+def insert_post(post: dict) -> dict | None:
+    """插入帖子，重复（source + external_id）时返回 None。"""
+    payload = {
+        "source": post.get("source") or "unknown",
+        "external_id": str(post.get("external_id") or ""),
+        "author": post.get("author") or "匿名",
+        "title": (post.get("title") or "").strip() or "（无标题）",
+        "content": post.get("content") or "",
+        "url": post.get("url") or "",
+        "published_at": post.get("published_at") or now_iso(),
+        "sentiment": post.get("sentiment") or "neutral",
+        "score": float(post.get("score") or 0),
+        "keywords": json.dumps(post.get("keywords") or [], ensure_ascii=False),
+        "risk_level": post.get("risk_level") or "low",
+        "reason": post.get("reason") or "",
+        "created_at": post.get("created_at") or now_iso(),
+    }
+    with get_conn() as conn:
+        cursor = conn.execute(
+            """
+            INSERT OR IGNORE INTO posts
+                (source, external_id, author, title, content, url, published_at,
+                 sentiment, score, keywords, risk_level, reason, created_at)
+            VALUES
+                (:source, :external_id, :author, :title, :content, :url, :published_at,
+                 :sentiment, :score, :keywords, :risk_level, :reason, :created_at)
+            """,
+            payload,
+        )
+        if cursor.rowcount == 0:
+            return None
+        row = conn.execute("SELECT * FROM posts WHERE id = ?", (cursor.lastrowid,)).fetchone()
+    return _row_to_post(row) if row else None
+
+
+def count_posts() -> int:
+    with get_conn() as conn:
+        return int(conn.execute("SELECT COUNT(*) FROM posts").fetchone()[0])
+
+
+def list_posts(
+    limit: int = 50,
+    sentiment: str | None = None,
+    risk: str | None = None,
+    source: str | None = None,
+) -> list[dict]:
+    clauses = []
+    params: list = []
+    if sentiment in {"positive", "neutral", "negative"}:
+        clauses.append("sentiment = ?")
+        params.append(sentiment)
+    if risk in {"low", "medium", "high"}:
+        clauses.append("risk_level = ?")
+        params.append(risk)
+    if source:
+        clauses.append("source = ?")
+        params.append(source)
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    params.append(max(1, min(limit, 200)))
+    with get_conn() as conn:
+        rows = conn.execute(
+            f"SELECT * FROM posts {where} ORDER BY datetime(created_at) DESC, id DESC LIMIT ?",
+            params,
+        ).fetchall()
+    return [_row_to_post(row) for row in rows]
+
+
+def get_post(post_id: int) -> dict | None:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM posts WHERE id = ?", (post_id,)).fetchone()
+    return _row_to_post(row) if row else None
+
+
+def set_risk_status(post_id: int, risk_level: str) -> bool:
+    if risk_level not in {"low", "medium", "high"}:
+        return False
+    with get_conn() as conn:
+        cursor = conn.execute("UPDATE posts SET risk_level = ? WHERE id = ?", (risk_level, post_id))
+        return cursor.rowcount > 0
+
+
+def stats_sentiment(hours: int = 12) -> dict:
+    hours = max(1, min(hours, 72))
+    cutoff = (datetime.now().astimezone() - timedelta(hours=hours - 1)).replace(
+        minute=0, second=0, microsecond=0
+    )
+    with get_conn() as conn:
+        total = int(conn.execute("SELECT COUNT(*) FROM posts").fetchone()[0])
+        counts = {
+            row["sentiment"]: int(row["n"])
+            for row in conn.execute("SELECT sentiment, COUNT(*) AS n FROM posts GROUP BY sentiment")
+        }
+        risk_counts = {
+            row["risk_level"]: int(row["n"])
+            for row in conn.execute("SELECT risk_level, COUNT(*) AS n FROM posts GROUP BY risk_level")
+        }
+        appointment_count = int(conn.execute("SELECT COUNT(*) FROM appointments").fetchone()[0])
+        recent_rows = conn.execute(
+            "SELECT sentiment, created_at FROM posts WHERE datetime(created_at) >= datetime(?)",
+            (cutoff.isoformat(timespec="seconds"),),
+        ).fetchall()
+
+    buckets = []
+    labels = []
+    for offset in range(hours):
+        bucket_start = cutoff + timedelta(hours=offset)
+        labels.append(bucket_start.strftime("%H:00"))
+        buckets.append({"positive": 0, "neutral": 0, "negative": 0})
+
+    for row in recent_rows:
+        try:
+            created = datetime.fromisoformat(row["created_at"])
+        except (TypeError, ValueError):
+            continue
+        delta_hours = int((created - cutoff).total_seconds() // 3600)
+        if 0 <= delta_hours < hours and row["sentiment"] in buckets[delta_hours]:
+            buckets[delta_hours][row["sentiment"]] += 1
+
+    positive = counts.get("positive", 0)
+    neutral = counts.get("neutral", 0)
+    negative = counts.get("negative", 0)
+    positive_rate = round(positive / total * 100, 1) if total else 0.0
+    negative_rate = round(negative / total * 100, 1) if total else 0.0
+
+    return {
+        "total": total,
+        "positive": positive,
+        "neutral": neutral,
+        "negative": negative,
+        "positive_rate": positive_rate,
+        "negative_rate": negative_rate,
+        "risk_high": risk_counts.get("high", 0),
+        "risk_medium": risk_counts.get("medium", 0),
+        "appointments": appointment_count,
+        "hours": hours,
+        "labels": labels,
+        "series": {
+            "positive": [bucket["positive"] for bucket in buckets],
+            "neutral": [bucket["neutral"] for bucket in buckets],
+            "negative": [bucket["negative"] for bucket in buckets],
+        },
+    }
+
+
+def insert_appointment(item: dict) -> dict:
+    payload = {
+        "doctor_id": item["doctor_id"],
+        "doctor_name": item["doctor_name"],
+        "student_name": item["student_name"],
+        "contact": item.get("contact") or "",
+        "slot": item["slot"],
+        "reason": item.get("reason") or "",
+        "status": "已预约",
+        "created_at": now_iso(),
+    }
+    with get_conn() as conn:
+        cursor = conn.execute(
+            """
+            INSERT INTO appointments
+                (doctor_id, doctor_name, student_name, contact, slot, reason, status, created_at)
+            VALUES
+                (:doctor_id, :doctor_name, :student_name, :contact, :slot, :reason, :status, :created_at)
+            """,
+            payload,
+        )
+        row = conn.execute("SELECT * FROM appointments WHERE id = ?", (cursor.lastrowid,)).fetchone()
+    return dict(row)
+
+
+def list_appointments(student_name: str | None = None, limit: int = 50) -> list[dict]:
+    params: list = []
+    where = ""
+    if student_name:
+        where = "WHERE student_name = ?"
+        params.append(student_name)
+    params.append(max(1, min(limit, 200)))
+    with get_conn() as conn:
+        rows = conn.execute(
+            f"SELECT * FROM appointments {where} ORDER BY datetime(created_at) DESC LIMIT ?",
+            params,
+        ).fetchall()
+    return [dict(row) for row in rows]

@@ -1,0 +1,243 @@
+# -*- coding: utf-8 -*-
+"""心屿 CampusMind 后端入口。
+
+运行（在 backend 目录）：
+    pip install -r requirements.txt
+    uvicorn main:app --host 127.0.0.1 --port 8000
+
+环境变量：
+    PROBE_AUTOSTART=1  启动时自动拉起探针（默认 1）
+    PROBE_SOURCE=smth  探针数据源 smth / baidu / mock
+    PROBE_INTERVAL=20  探针轮询间隔（秒）
+    AI_API_KEY=...     配置后启用真实大模型，否则使用本地规则回复
+    AI_BASE_URL=...    默认 https://api.deepseek.com/v1
+    AI_MODEL=...       默认 deepseek-chat
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+BASE_DIR = Path(__file__).resolve().parent
+if str(BASE_DIR) not in sys.path:
+    sys.path.insert(0, str(BASE_DIR))
+
+import db  # noqa: E402
+from services import ai_proxy  # noqa: E402
+from services.doctors import get_doctor, list_doctors  # noqa: E402
+from services.probe_manager import ProbeManager  # noqa: E402
+from services.seed import seed_if_empty  # noqa: E402
+from services.sentiment import analyze, crisis_check  # noqa: E402
+from services.ws import FeedHub  # noqa: E402
+
+FRONTEND_DIR = BASE_DIR.parent / "frontend"
+
+hub = FeedHub()
+manager = ProbeManager(hub.broadcast)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    db.init_db()
+    inserted = seed_if_empty()
+    if inserted:
+        print(f"[seed] 已写入 {inserted} 条演示帖子", flush=True)
+    if os.getenv("PROBE_AUTOSTART", "1") != "0":
+        source = os.getenv("PROBE_SOURCE", "smth")
+        interval = float(os.getenv("PROBE_INTERVAL", "20"))
+        await manager.start(source, interval)
+    yield
+    await manager.stop()
+
+
+app = FastAPI(title="心屿 CampusMind API", version="0.1.0", lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+class AppointmentIn(BaseModel):
+    doctor_id: str
+    student_name: str = Field(min_length=1, max_length=40)
+    contact: str = ""
+    slot: str
+    reason: str = ""
+
+
+class ChatMessage(BaseModel):
+    role: str
+    content: str
+
+
+class ChatIn(BaseModel):
+    messages: list[ChatMessage]
+
+
+class CheckIn(BaseModel):
+    text: str
+
+
+class ProbeIn(BaseModel):
+    source: str = "smth"
+    interval: float = 20.0
+
+
+class RiskIn(BaseModel):
+    risk_level: str
+
+
+@app.get("/api/health")
+def health() -> dict:
+    return {
+        "ok": True,
+        "posts": db.count_posts(),
+        "ws_clients": hub.count,
+        "ai_enabled": ai_proxy.enabled(),
+        "probe": manager.status(),
+    }
+
+
+@app.get("/api/probe/status")
+def probe_status() -> dict:
+    return manager.status()
+
+
+@app.post("/api/probe/start")
+async def probe_start(payload: ProbeIn) -> dict:
+    if payload.source not in {"smth", "baidu", "mock"}:
+        raise HTTPException(status_code=400, detail="source 仅支持 smth / baidu / mock")
+    ok = await manager.start(payload.source, max(3.0, min(payload.interval, 600.0)))
+    if not ok:
+        raise HTTPException(status_code=500, detail="探针启动失败")
+    return manager.status()
+
+
+@app.post("/api/probe/stop")
+async def probe_stop() -> dict:
+    await manager.stop()
+    return manager.status()
+
+
+@app.get("/api/posts")
+def api_posts(
+    limit: int = 50,
+    sentiment: str | None = None,
+    risk: str | None = None,
+    source: str | None = None,
+) -> dict:
+    items = db.list_posts(limit=limit, sentiment=sentiment, risk=risk, source=source)
+    return {"items": items, "count": len(items)}
+
+
+@app.post("/api/posts/{post_id}/risk")
+def api_set_risk(post_id: int, payload: RiskIn) -> dict:
+    if payload.risk_level not in {"low", "medium", "high"}:
+        raise HTTPException(status_code=400, detail="risk_level 仅支持 low / medium / high")
+    if not db.set_risk_status(post_id, payload.risk_level):
+        raise HTTPException(status_code=404, detail="帖子不存在")
+    return {"ok": True, "post": db.get_post(post_id)}
+
+
+@app.get("/api/stats/sentiment")
+def api_stats(hours: int = 12) -> dict:
+    return db.stats_sentiment(hours)
+
+
+@app.get("/api/doctors")
+def api_doctors() -> dict:
+    return {"items": list_doctors()}
+
+
+@app.get("/api/appointments")
+def api_appointments(student_name: str | None = None, limit: int = 50) -> dict:
+    items = db.list_appointments(student_name=student_name, limit=limit)
+    return {"items": items, "count": len(items)}
+
+
+@app.post("/api/appointments")
+def api_create_appointment(payload: AppointmentIn) -> dict:
+    doctor = get_doctor(payload.doctor_id)
+    if not doctor:
+        raise HTTPException(status_code=404, detail="心理老师不存在")
+    if payload.slot not in doctor["slots"]:
+        raise HTTPException(status_code=400, detail="时段不可预约")
+    taken = db.list_appointments(limit=200)
+    for item in taken:
+        if item["doctor_id"] == payload.doctor_id and item["slot"] == payload.slot:
+            raise HTTPException(status_code=409, detail="该时段已被预约")
+    record = db.insert_appointment(
+        {
+            "doctor_id": doctor["id"],
+            "doctor_name": doctor["name"],
+            "student_name": payload.student_name.strip(),
+            "contact": payload.contact.strip(),
+            "slot": payload.slot,
+            "reason": payload.reason.strip(),
+        }
+    )
+    return record
+
+
+@app.post("/api/ai/check")
+def api_ai_check(payload: CheckIn) -> dict:
+    text = payload.text.strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="text 不能为空")
+    return {"analysis": analyze(text), "crisis": crisis_check(text)}
+
+
+@app.post("/api/ai/chat")
+async def api_ai_chat(payload: ChatIn) -> StreamingResponse:
+    messages = [
+        {"role": m.role, "content": m.content}
+        for m in payload.messages
+        if m.role in {"user", "assistant"} and m.content.strip()
+    ]
+    if not messages:
+        raise HTTPException(status_code=400, detail="messages 不能为空")
+
+    async def event_stream():
+        try:
+            async for chunk in ai_proxy.stream_chat(messages):
+                data = json.dumps({"delta": chunk}, ensure_ascii=False)
+                yield f"data: {data}\n\n"
+        except Exception as exc:  # noqa: BLE001 - 保证前端收到结束标记
+            error = json.dumps({"error": f"{type(exc).__name__}: {exc}"}, ensure_ascii=False)
+            yield f"data: {error}\n\n"
+        yield "data: [DONE]\n\n"
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@app.websocket("/ws/feed")
+async def ws_feed(websocket: WebSocket) -> None:
+    await hub.connect(websocket)
+    try:
+        await websocket.send_json({"type": "hello", "posts": db.count_posts()})
+        while True:
+            await websocket.receive_text()
+    except WebSocketDisconnect:
+        await hub.disconnect(websocket)
+    except Exception:  # noqa: BLE001
+        await hub.disconnect(websocket)
+
+
+if FRONTEND_DIR.exists():
+    app.mount("/", StaticFiles(directory=str(FRONTEND_DIR), html=True), name="site")

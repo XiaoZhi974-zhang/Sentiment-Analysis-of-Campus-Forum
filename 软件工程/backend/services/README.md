@@ -2,16 +2,24 @@
 
 | 文件 | 职责 | 负责人 |
 |---|---|---|
-| `task_manager.py` | 采集任务编排：子进程调用采集器、解析 JSON Lines 事件、写入数据库、推送 WebSocket | 成员 4 |
-| `ai_proxy.py` | AI API 代理：接收前端 agent 请求，转发至 LLM 服务，支持流式响应；API Key 仅存服务端环境变量 | 成员 4 |
+| `sentiment.py` | 中文情感分析：正向/负向/危机词典，输出 `{sentiment, score, keywords, risk_level, reason}`；`crisis_check` 识别高风险表达并给出转介建议 | 成员 4 |
+| `probe_manager.py` | 探针子进程管理：启动 `计算机网络/probe/probe.py`，逐行读取 JSON Lines，分析入库并广播 | 成员 3 / 4 |
+| `ws.py` | WebSocket 连接集合与广播，单个连接异常不影响其他连接 | 成员 4 |
+| `ai_proxy.py` | AI 代理：OpenAI 兼容接口流式调用；无 Key 或网络异常时走本地规则回复 | 成员 4 |
+| `doctors.py` | 心理老师名录与未来数日可预约时段（模拟数据） | 成员 1 |
+| `seed.py` | 首次启动写入 20 条演示帖子，时间分布在近 6 小时 | 成员 4 |
 
-## AI 接口约定（草案）
+## AI 接口约定（已实现）
 
-- 请求：`POST /api/ai/chat`，字段 `{scene, messages, model?}`，`scene` 区分"心理咨询"与"心理状态分析"
-- 响应：非流式返回 JSON；流式返回 `text/event-stream`
-- 心理状态分析输出结构（契约）：`{sentiment, risk_level, keywords, reason}`
-- 聊天记录与风险标记由后端存入 `chat_logs`、`risk_flags`，供心理监督看板与线上心理系统查询
+- `POST /api/ai/chat`
+  - 请求：`{messages: [{role: "user"|"assistant", content: "..."}]}`
+  - 响应：`text/event-stream`，每帧 `data: {"delta": "..."}`，结束帧 `data: [DONE]`
+  - 后端统一注入系统提示词，前端不保存任何密钥。
+- `POST /api/ai/check`
+  - 请求：`{text}`
+  - 响应：`{analysis: {sentiment, score, keywords, risk_level, reason}, crisis: {crisis, matches, advice}}`
 
 ## 说明
 
-情感分析与心理状态判定由前端 agent 调用本代理完成，后端不实现分析算法。
+- 实时探针抓到的帖子由后端统一做情感分析并入库；前端不再承担批量分析职责。
+- 心理咨询对话仍由前端发起，经后端 AI 代理转发至大模型；本地规则兜底用于离线演示。

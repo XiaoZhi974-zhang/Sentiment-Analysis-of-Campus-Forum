@@ -13,8 +13,11 @@ env/
 
 # 数据库与本地数据
 *.db
+*.db-wal
+*.db-shm
 *.sqlite
 *.sqlite3
+**/.probe_state.json
 
 # 编辑器与系统文件
 .vscode/

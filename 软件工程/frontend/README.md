@@ -1,38 +1,41 @@
 # 前端网页（frontend）
 
-负责人：成员 1 ｜ 技术栈：原生 HTML + Tailwind CDN + ECharts CDN（零构建）
+负责人：成员 1 ｜ 版式：参考 TailAdmin v2.5.1 ｜ 技术栈：原生 HTML + 本地 Tailwind + 本地 ECharts（零构建）
 
 ## 页面清单
 
 | 页面 | 文件 | 核心内容 |
 |---|---|---|
-| 情感总览 | `index.html` | 情感趋势折线、正/中/负分布饼图、词云、负面热帖 Top10 |
-| 采集控制台 | `console.html` | 任务启动/暂停/恢复、协议模式（停等/GBN/SR）、丢包率滑杆、实时进度 |
-| 协议可视化 | `protocol.html` | 滑动窗口动画、seq/ACK/超时重传/CRC 失败时间线、本次传输统计 |
-| 帖子详情 | `post.html` | 原文、情感分数、关键词高亮 |
-| 心理监督看板 | `risk.html` | 风险用户列表、预警详情、处置状态 |
-| 心理咨询 | `counsel.html` | 对话 UI、流式输出、危机关键词转介提示 |
+| 总览 | `index.html` | 欢迎区、4 个指标卡、12 小时情绪趋势、风险分布环图、探针控制、最新帖子 |
+| 校园墙实时流 | `feed.html` | 情感/风险/来源筛选、搜索、WebSocket 实时插入新帖、关键词与分析依据 |
+| 风险预警 | `risk.html` | 高/中风险列表、标记已处理、危机干预指引、高频风险词 |
+| AI 心理支持 | `counsel.html` | 流式对话、快捷提问、危机横幅与热线、AI 模式状态 |
+| 预约心理老师 | `appointment.html` | 老师卡片、可预约时段、预约表单、我的预约 |
 
-## Agent（`js/agents/`）
+## 公共代码
 
-| 文件（规划） | 职责 |
+| 文件 | 职责 |
 |---|---|
-| `state_agent.js` | 心理状态分析：文本 → 调后端 AI 代理 → 输出 `{sentiment, risk_level, keywords, reason}`，并 POST 结果入库 |
-| `counsel_agent.js` | 心理咨询：对话上下文、系统提示词、危机关键词识别与转介 |
-| `fallback.js` | 本地关键词规则兜底：API 失败或离线时给出基础评分，保证演示不中断 |
+| `js/app.js` | 注入侧边栏/顶栏壳、暗色模式、Toast、API 封装、WebSocket 重连、探针状态、风险角标 |
+| `js/tailwind-config.js` | TailAdmin 品牌色（`brand-500 = #465fff`）、`boxdark` 容器色、字体与阴影 |
+| `css/app.css` | 导航项、滚动条、帖子进入动画、聊天样式、时段按钮 |
+| `js/home.js` / `feed.js` / `risk.js` / `counsel.js` / `appointment.js` | 各页面逻辑 |
 
-所有 agent 请求统一走 `POST /api/ai/chat`，前端不保存 API Key。
-
-## 依赖约定
-
-- Tailwind：`https://cdn.tailwindcss.com`
-- ECharts：`https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js`
-- 图标（如需）：`https://cdn.jsdelivr.net/npm/font-awesome@4.7.0/css/font-awesome.min.css`
+`vendor/` 内置 `tailwind.js` 与 `echarts.min.js`，不依赖外网 CDN，断网也能演示。
 
 ## 与后端通信
 
-- REST：`http://localhost:8000/api/...`
-- WebSocket：`ws://localhost:8000/ws/progress`
-- AI：`POST http://localhost:8000/api/ai/chat`（流式）
+- REST：同源 `/api/...`（后端同时托管本目录）
+- WebSocket：`ws://<host>/ws/feed`
+- 事件：`post`（新帖子）、`status`（探针轮询状态）、`probe`（启停）、`error`（抓取异常）
 
-（待实现）
+## 启动
+
+```bash
+cd 软件工程/backend
+uvicorn main:app --host 127.0.0.1 --port 8000
+# 浏览器打开 http://127.0.0.1:8000/
+```
+
+> 与 v3.1 的差异：原规划的前端 `js/agents/` 目录不再使用。实时探针的帖子由后端统一做情感分析；
+> 心理对话仍由前端发起，经 `POST /api/ai/chat` 走后端 AI 代理，密钥不出服务器。
