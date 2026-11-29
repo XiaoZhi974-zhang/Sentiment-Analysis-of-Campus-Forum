@@ -18,13 +18,14 @@ from __future__ import annotations
 
 import json
 import os
+import posixpath
 import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import StreamingResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -33,13 +34,14 @@ if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
 import db  # noqa: E402
-from services import ai_proxy  # noqa: E402
-from services.analysis_engine import AnalysisEngine  # noqa: E402
-from services.doctors import get_doctor, list_doctors  # noqa: E402
-from services.probe_manager import ProbeManager  # noqa: E402
-from services.seed import seed_if_empty  # noqa: E402
-from services.sentiment import analyze, crisis_check  # noqa: E402
-from services.ws import FeedHub  # noqa: E402
+from service import auth, roles
+from service import ai_proxy  # noqa: E402
+from service.analysis_engine import AnalysisEngine  # noqa: E402
+from service.doctors import get_doctor, list_doctors  # noqa: E402
+from service.probe_manager import ProbeManager  # noqa: E402
+from service.seed import seed_if_empty  # noqa: E402
+from service.sentiment import analyze, crisis_check  # noqa: E402
+from service.ws import FeedHub  # noqa: E402
 
 FRONTEND_DIR = BASE_DIR.parent / "frontend"
 
@@ -73,6 +75,33 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+app.include_router(auth.router)
+app.include_router(roles.router)
+
+@app.middleware("http")
+async def require_login(request: Request, call_next):
+    path = posixpath.normpath(request.url.path.replace("\\", "/"))
+    # All legacy analytics APIs and pages are administrator-only. Legacy booking
+    # endpoints expose unscoped records and are retired in favor of workspace APIs.
+    protected_api = path.startswith("/api/") and not path.startswith("/api/auth/")
+    protected_page = path == "/dashboard" or path.startswith("/dashboard/") and path.endswith(".html")
+    user = auth.identity(request.cookies.get(auth.COOKIE)) if protected_api or protected_page else None
+    if (protected_api or protected_page) and not user:
+        if protected_api: return JSONResponse({"detail":"请先登录"}, status_code=401)
+        return RedirectResponse("/", status_code=303)
+    if path.rstrip("/") in {"/api/appointments", "/api/doctors", "/api/ai/chat", "/api/ai/check"}:
+        return JSONResponse({"detail":"请使用角色工作台"}, status_code=410)
+    if protected_page:
+        if user["role"] != "admin" or path.rsplit("/",1)[-1] in {"appointment.html","counsel.html"}:
+            return RedirectResponse("/?home=1",status_code=303)
+    if protected_api and not path.startswith("/api/workspace/"):
+        allowed = "student" if path.startswith("/api/ai/") else "admin"
+        if user["role"] != allowed: return JSONResponse({"detail":"无权访问此功能"},status_code=403)
+    response = await call_next(request)
+    if protected_api or protected_page or path.startswith("/api/auth/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 class AppointmentIn(BaseModel):
@@ -164,7 +193,10 @@ def api_set_risk(post_id: int, payload: RiskIn) -> dict:
 
 @app.get("/api/stats/sentiment")
 def api_stats(hours: int = 12) -> dict:
-    return db.stats_sentiment(hours)
+    result = db.stats_sentiment(hours)
+    with roles.db() as c:
+        result["appointments"] = c.execute("SELECT COUNT(*) FROM bookings").fetchone()[0]
+    return result
 
 
 @app.get("/api/doctors")
@@ -286,6 +318,9 @@ async def api_analysis_cancel(report_id: int) -> dict:
 
 @app.websocket("/ws/feed")
 async def ws_feed(websocket: WebSocket) -> None:
+    if (auth.identity(websocket.cookies.get(auth.COOKIE)) or {}).get("role") != "admin":
+        await websocket.close(code=1008)
+        return
     await hub.connect(websocket)
     try:
         await websocket.send_json({"type": "hello", "posts": db.count_posts()})

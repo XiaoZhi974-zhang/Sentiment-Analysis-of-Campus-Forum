@@ -28,7 +28,8 @@ os.environ.pop("AI_API_KEY", None)
 import db  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from main import app  # noqa: E402
-from services import analysis_agents, analysis_data, analysis_engine, llm_json  # noqa: E402
+from services import auth, analysis_agents, analysis_data, analysis_engine, llm_json
+auth.DB = Path(TMP_DIR) / "accounts.sqlite3"  # noqa: E402
 from services.analysis_ir import validate_ir  # noqa: E402
 
 
@@ -119,6 +120,8 @@ class AnalysisApiTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.client = TestClient(app)
         cls.client.__enter__()
+        result = cls.client.post("/api/auth/register", json={"username": "test_user", "password": "test_password"})
+        assert result.status_code == 201, result.text
 
     @classmethod
     def tearDownClass(cls) -> None:

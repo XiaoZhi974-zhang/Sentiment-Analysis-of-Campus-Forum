@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>预约心理老师 · 心屿 CampusMind</title>
+  <script src="../theme.js"></script>
+  <link rel="stylesheet" href="../theme.css">
+  <script src="vendor/tailwind.js"></script>
+  <script src="js/tailwind-config.js"></script>
+  <link rel="stylesheet" href="css/app.css"><link rel="stylesheet" href="../motion.css">
+<link rel="stylesheet" href="css/premium.css"></head>
+<body class="bg-gray-50 font-sans text-gray-900 antialiased dark:bg-boxdark-2 dark:text-gray-100" data-page="appointment" data-title="预约心理老师" data-subtitle="选择时段，线下聊一聊（演示数据）">
+  <div id="layout"></div>
+
+  <div id="page-content" class="hidden space-y-5">
+    <section class="rounded-2xl border border-brand-100 bg-gradient-to-r from-brand-50 via-white to-white p-5 dark:border-brand-500/20 dark:from-brand-500/10 dark:via-boxdark dark:to-boxdark">
+      <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h3 class="text-base font-semibold text-gray-900 dark:text-white">心理中心免费预约</h3>
+          <p class="mt-1 text-sm text-gray-600 dark:text-gray-300">本页为课程演示，预约数据写入本地 SQLite，不会真实通知老师。</p>
+        </div>
+        <div class="flex flex-wrap gap-4 text-xs text-gray-500 dark:text-gray-400">
+          <span class="flex items-center gap-1.5"><span class="h-2 w-2 rounded-full bg-brand-500"></span>可预约</span>
+          <span class="flex items-center gap-1.5"><span class="h-2 w-2 rounded-full bg-gray-300"></span>已被预约</span>
+        </div>
+      </div>
+    </section>
+
+    <div class="grid grid-cols-1 gap-4 xl:grid-cols-3">
+      <section class="xl:col-span-2">
+        <div id="doctor-list" class="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div class="rounded-2xl border border-dashed border-gray-300 bg-white py-16 text-center text-sm text-gray-400 dark:border-gray-700 dark:bg-boxdark md:col-span-2">正在加载心理老师…</div>
+        </div>
+      </section>
+
+      <aside class="space-y-4">
+        <div class="rounded-2xl border border-gray-200 bg-white p-5 shadow-card dark:border-gray-800 dark:bg-boxdark">
+          <h3 class="text-base font-semibold text-gray-900 dark:text-white">填写预约</h3>
+          <div id="booking-summary" class="mt-3 rounded-xl border border-dashed border-gray-300 px-3 py-2.5 text-xs text-gray-500 dark:border-gray-700 dark:text-gray-400">
+            尚未选择时段，请先在左侧点击一个时段。
+          </div>
+
+          <label class="mt-4 block text-xs font-medium text-gray-600 dark:text-gray-300" for="booking-name">姓名 <span class="text-danger-500">*</span></label>
+          <input id="booking-name" type="text" maxlength="40" placeholder="用于查询你的预约" class="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-800 placeholder:text-gray-400 focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-500/20 dark:border-gray-700 dark:bg-boxdark-2 dark:text-gray-100">
+
+          <label class="mt-3 block text-xs font-medium text-gray-600 dark:text-gray-300" for="booking-contact">联系方式（选填）</label>
+          <input id="booking-contact" type="text" maxlength="60" placeholder="手机号 / 微信号" class="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-800 placeholder:text-gray-400 focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-500/20 dark:border-gray-700 dark:bg-boxdark-2 dark:text-gray-100">
+
+          <label class="mt-3 block text-xs font-medium text-gray-600 dark:text-gray-300" for="booking-reason">想聊的话题（选填）</label>
+          <textarea id="booking-reason" rows="3" maxlength="200" placeholder="例如：最近睡眠不好、学业压力大…" class="mt-1 w-full resize-none rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-800 placeholder:text-gray-400 focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-500/20 dark:border-gray-700 dark:bg-boxdark-2 dark:text-gray-100"></textarea>
+
+          <button id="booking-submit" type="button" class="mt-4 w-full rounded-lg bg-brand-500 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-brand-600 disabled:cursor-not-allowed disabled:opacity-60">提交预约</button>
+          <p class="mt-2 text-[11px] text-gray-400 dark:text-gray-500">如遇危机情况，请直接拨打 12356 或前往心理中心，不要等待预约。</p>
+        </div>
+
+        <div class="rounded-2xl border border-gray-200 bg-white p-5 shadow-card dark:border-gray-800 dark:bg-boxdark">
+          <div class="flex items-center justify-between">
+            <h3 class="text-base font-semibold text-gray-900 dark:text-white">我的预约</h3>
+            <button id="booking-refresh" type="button" class="text-xs font-medium text-brand-500 hover:text-brand-600">刷新</button>
+          </div>
+          <div id="my-appointments" class="mt-3 space-y-2">
+            <p class="text-sm text-gray-400">填写姓名并预约后，这里会显示记录。</p>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <script src="js/app.js"></script>
+  <script src="js/appointment.js"></script>
+<script src="../motion.js" defer></script><script src="../premium-motion.js"></script></body>
+</html>

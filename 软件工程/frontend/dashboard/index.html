@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>总览 · 心屿 CampusMind</title>
+  <script src="../theme.js"></script>
+  <link rel="stylesheet" href="../theme.css">
+  <script src="vendor/tailwind.js"></script>
+  <script src="js/tailwind-config.js"></script>
+  <link rel="stylesheet" href="css/app.css"><link rel="stylesheet" href="../motion.css">
+  <script src="vendor/echarts.min.js"></script>
+<link rel="stylesheet" href="css/premium.css"></head>
+<body class="bg-gray-50 font-sans text-gray-900 antialiased dark:bg-boxdark-2 dark:text-gray-100" data-page="home" data-title="总览" data-subtitle="实时掌握校园墙情绪与风险动态">
+  <div id="layout"></div>
+
+  <div id="page-content" class="hidden space-y-6">
+    <!-- 欢迎区 -->
+    <section class="relative overflow-hidden rounded-2xl bg-gradient-to-r from-brand-700 via-brand-500 to-brand-400 px-6 py-7 text-white shadow-theme-md sm:px-8">
+      <div class="absolute -right-12 -top-20 h-56 w-56 rounded-full bg-white/10"></div>
+      <div class="absolute -bottom-24 right-24 h-48 w-48 rounded-full bg-white/10"></div>
+      <div class="relative">
+        <p class="text-xs font-medium uppercase tracking-widest text-white/70">CampusMind · 校园心理支持中台</p>
+        <h2 class="mt-2 text-2xl font-semibold sm:text-3xl">让每一条深夜的树洞，都被听见</h2>
+        <p class="mt-2 max-w-2xl text-sm text-white/80 sm:text-base">实时监听校园墙情绪变化，识别高风险信号，并把需要帮助的同学连接到心理支持资源。</p>
+        <div class="mt-5 flex flex-wrap gap-3">
+          <a href="counsel.html" class="rounded-lg bg-white px-4 py-2 text-sm font-medium text-brand-600 shadow-sm transition hover:bg-brand-50">开始倾诉</a>
+          <a href="appointment.html" class="rounded-lg border border-white/40 px-4 py-2 text-sm font-medium text-white transition hover:bg-white/10">预约心理老师</a>
+        </div>
+      </div>
+    </section>
+
+    <!-- 指标卡 -->
+    <section class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div class="rounded-2xl border border-gray-200 bg-white p-5 shadow-card dark:border-gray-800 dark:bg-boxdark">
+        <div class="flex items-center justify-between">
+          <span class="text-sm text-gray-500 dark:text-gray-400">监听帖子总数</span>
+          <span class="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-50 text-brand-500 dark:bg-brand-500/15 dark:text-brand-400">
+            <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7"><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 12h3l2.25-7.5 4.5 15 2.25-7.5h4.5"/></svg>
+          </span>
+        </div>
+        <p id="metric-total" class="mt-3 text-3xl font-semibold text-gray-900 dark:text-white">—</p>
+        <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">探针持续采集中</p>
+      </div>
+
+      <div class="rounded-2xl border border-gray-200 bg-white p-5 shadow-card dark:border-gray-800 dark:bg-boxdark">
+        <div class="flex items-center justify-between">
+          <span class="text-sm text-gray-500 dark:text-gray-400">正向占比</span>
+          <span class="flex h-10 w-10 items-center justify-center rounded-xl bg-success-50 text-success-600 dark:bg-success-500/15 dark:text-success-500">
+            <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7"><path stroke-linecap="round" stroke-linejoin="round" d="M15.182 15.182a4.5 4.5 0 01-6.364 0M21 12a9 9 0 11-18 0 9 9 0 0118 0zM9.75 9.75c0 .414-.168.75-.375.75S9 10.164 9 9.75 9.168 9 9.375 9s.375.336.375.75zm-.375 0h.008v.015h-.008V9.75zm5.625 0c0 .414-.168.75-.375.75s-.375-.336-.375-.75.168-.75.375-.75.375.336.375.75zm-.375 0h.008v.015h-.008V9.75z"/></svg>
+          </span>
+        </div>
+        <p id="metric-pos" class="mt-3 text-3xl font-semibold text-gray-900 dark:text-white">—</p>
+        <p id="metric-pos-sub" class="mt-1 text-xs text-gray-500 dark:text-gray-400">共 — 条正向</p>
+      </div>
+
+      <div class="rounded-2xl border border-gray-200 bg-white p-5 shadow-card dark:border-gray-800 dark:bg-boxdark">
+        <div class="flex items-center justify-between">
+          <span class="text-sm text-gray-500 dark:text-gray-400">负向占比</span>
+          <span class="flex h-10 w-10 items-center justify-center rounded-xl bg-danger-50 text-danger-500 dark:bg-danger-500/15 dark:text-danger-500">
+            <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7"><path stroke-linecap="round" stroke-linejoin="round" d="M15.182 16.318A4.486 4.486 0 0012.016 15a4.486 4.486 0 00-3.198 1.318M21 12a9 9 0 11-18 0 9 9 0 0118 0zM9.75 9.75c0 .414-.168.75-.375.75S9 10.164 9 9.75 9.168 9 9.375 9s.375.336.375.75zm-.375 0h.008v.015h-.008V9.75zm5.625 0c0 .414-.168.75-.375.75s-.375-.336-.375-.75.168-.75.375-.75.375.336.375.75zm-.375 0h.008v.015h-.008V9.75z"/></svg>
+          </span>
+        </div>
+        <p id="metric-neg" class="mt-3 text-3xl font-semibold text-gray-900 dark:text-white">—</p>
+        <p id="metric-neg-sub" class="mt-1 text-xs text-gray-500 dark:text-gray-400">共 — 条负向</p>
+      </div>
+
+      <div class="rounded-2xl border border-gray-200 bg-white p-5 shadow-card dark:border-gray-800 dark:bg-boxdark">
+        <div class="flex items-center justify-between">
+          <span class="text-sm text-gray-500 dark:text-gray-400">高风险预警</span>
+          <span class="flex h-10 w-10 items-center justify-center rounded-xl bg-warning-50 text-warning-600 dark:bg-warning-500/15 dark:text-warning-500">
+            <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z"/></svg>
+          </span>
+        </div>
+        <p id="metric-risk" class="mt-3 text-3xl font-semibold text-gray-900 dark:text-white">—</p>
+        <p id="metric-risk-sub" class="mt-1 text-xs text-gray-500 dark:text-gray-400">中风险 — 条 · 预约 — 次</p>
+      </div>
+    </section>
+
+    <!-- 图表 -->
+    <section class="grid grid-cols-1 gap-4 lg:grid-cols-3">
+      <div class="rounded-2xl border border-gray-200 bg-white p-5 shadow-card dark:border-gray-800 dark:bg-boxdark lg:col-span-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="text-base font-semibold text-gray-900 dark:text-white">近 12 小时情绪趋势</h3>
+            <p class="text-xs text-gray-500 dark:text-gray-400">按小时统计帖子情绪分布</p>
+          </div>
+          <div class="flex items-center gap-3 text-xs text-gray-500 dark:text-gray-400">
+            <span class="flex items-center gap-1.5"><span class="h-2.5 w-2.5 rounded-full bg-success-500"></span>正向</span>
+            <span class="flex items-center gap-1.5"><span class="h-2.5 w-2.5 rounded-full bg-gray-400"></span>中性</span>
+            <span class="flex items-center gap-1.5"><span class="h-2.5 w-2.5 rounded-full bg-danger-500"></span>负向</span>
+          </div>
+        </div>
+        <div id="trend-chart" class="mt-4 h-[300px] w-full"></div>
+      </div>
+
+      <div class="rounded-2xl border border-gray-200 bg-white p-5 shadow-card dark:border-gray-800 dark:bg-boxdark">
+        <h3 class="text-base font-semibold text-gray-900 dark:text-white">风险等级分布</h3>
+        <p class="text-xs text-gray-500 dark:text-gray-400">高风险帖子需要人工跟进</p>
+        <div id="risk-chart" class="mt-2 h-[220px] w-full"></div>
+        <div class="mt-2 grid grid-cols-3 gap-2 text-center">
+          <div class="rounded-lg bg-danger-50 py-2 dark:bg-danger-500/10">
+            <p id="risk-high" class="text-lg font-semibold text-danger-600 dark:text-danger-500">—</p>
+            <p class="text-xs text-gray-500 dark:text-gray-400">高风险</p>
+          </div>
+          <div class="rounded-lg bg-warning-50 py-2 dark:bg-warning-500/10">
+            <p id="risk-medium" class="text-lg font-semibold text-warning-600 dark:text-warning-500">—</p>
+            <p class="text-xs text-gray-500 dark:text-gray-400">中风险</p>
+          </div>
+          <div class="rounded-lg bg-gray-100 py-2 dark:bg-white/5">
+            <p id="risk-low" class="text-lg font-semibold text-gray-700 dark:text-gray-200">—</p>
+            <p class="text-xs text-gray-500 dark:text-gray-400">低风险</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 探针 + 实时列表 -->
+    <section class="grid grid-cols-1 gap-4 lg:grid-cols-3">
+      <div class="rounded-2xl border border-gray-200 bg-white p-5 shadow-card dark:border-gray-800 dark:bg-boxdark">
+        <div class="flex items-center justify-between">
+          <h3 class="text-base font-semibold text-gray-900 dark:text-white">探针控制</h3>
+          <span id="probe-chip" class="flex items-center gap-1.5 rounded-full bg-gray-100 px-2.5 py-1 text-xs font-medium text-gray-600 dark:bg-white/10 dark:text-gray-300">
+            <span id="probe-chip-dot" class="h-1.5 w-1.5 rounded-full bg-gray-400"></span>
+            <span id="probe-chip-text">检测中</span>
+          </span>
+        </div>
+        <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">探针通过条件请求抓取校园墙公开数据，去重后入库并实时推送。</p>
+
+        <label class="mt-4 block text-xs font-medium text-gray-600 dark:text-gray-300" for="probe-source">数据源</label>
+        <select id="probe-source" class="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-800 focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-500/20 dark:border-gray-700 dark:bg-boxdark-2 dark:text-gray-100">
+          <option value="smth">水木社区 RSS（校园 BBS）</option>
+          <option value="baidu">百度热搜</option>
+          <option value="mock">本地模拟数据</option>
+        </select>
+
+        <label class="mt-3 block text-xs font-medium text-gray-600 dark:text-gray-300" for="probe-interval">轮询间隔（秒）</label>
+        <input id="probe-interval" type="number" min="5" max="300" step="5" value="20" class="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-800 focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-500/20 dark:border-gray-700 dark:bg-boxdark-2 dark:text-gray-100">
+
+        <div class="mt-4 flex gap-2">
+          <button id="probe-start" type="button" class="flex-1 rounded-lg bg-brand-500 px-3 py-2 text-sm font-medium text-white transition hover:bg-brand-600 disabled:cursor-not-allowed disabled:opacity-60">启动探针</button>
+          <button id="probe-stop" type="button" class="rounded-lg border border-gray-300 px-3 py-2 text-sm font-medium text-gray-700 transition hover:bg-gray-50 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-white/5">停止</button>
+        </div>
+        <p id="probe-live" class="mt-3 truncate text-xs text-gray-500 dark:text-gray-400">最近事件：—</p>
+      </div>
+
+      <div class="rounded-2xl border border-gray-200 bg-white p-5 shadow-card dark:border-gray-800 dark:bg-boxdark lg:col-span-2">
+        <div class="flex items-center justify-between">
+          <div>
+            <h3 class="text-base font-semibold text-gray-900 dark:text-white">最新帖子</h3>
+            <p class="text-xs text-gray-500 dark:text-gray-400">按时间倒序，新帖通过 WebSocket 实时到达</p>
+          </div>
+          <a href="feed.html" class="text-sm font-medium text-brand-500 hover:text-brand-600">查看全部</a>
+        </div>
+        <div id="recent-posts" class="mt-2 divide-y divide-gray-100 dark:divide-gray-800">
+          <p class="py-10 text-center text-sm text-gray-400">正在加载…</p>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script src="js/app.js"></script>
+  <script src="js/home.js"></script>
+<script src="../motion.js" defer></script><script src="../premium-motion.js"></script></body>
+</html>

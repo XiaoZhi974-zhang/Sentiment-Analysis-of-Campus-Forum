@@ -1,0 +1,16 @@
+/* CampusMind integration: same Bloom layouts/animations; five existing theme tokens. */
+.login{background:radial-gradient(ellipse at 20% 20%,var(--pink) 0,transparent 45%),radial-gradient(ellipse at 85% 25%,var(--purple) 0,transparent 50%),linear-gradient(135deg,var(--soft),var(--cream))}
+.panel{box-shadow:0 24px 85px color-mix(in srgb,var(--ink) 18%,transparent),0 2px 12px #fff8}
+.small,.hint,.auth-subtitle,.eye,.auth-switch,.auth-note,.auth-edition{color:var(--muted)}
+.brand-flower{color:var(--accent)}.auth-switch button,.art-index{color:var(--ink)}
+.auth-body input{border-color:color-mix(in srgb,var(--blue) 45%,#e5e5eb);background:color-mix(in srgb,var(--soft) 22%,white)}
+.auth-body input:focus{border-color:var(--blue);box-shadow:0 0 0 4px color-mix(in srgb,var(--blue) 35%,transparent)}
+.auth-submit{background:linear-gradient(110deg,var(--blue),var(--purple));box-shadow:0 6px 22px color-mix(in srgb,var(--blue) 35%,transparent)}
+.auth-submit:hover{box-shadow:0 9px 26px color-mix(in srgb,var(--purple) 52%,transparent)}
+.intro{background:linear-gradient(140deg,var(--cream),var(--soft) 60%,var(--purple))}
+.mood{color:var(--ink);background:linear-gradient(145deg,color-mix(in srgb,var(--cream) 88%,transparent),color-mix(in srgb,var(--pink) 80%,transparent))}
+.hero{background:linear-gradient(0deg,color-mix(in srgb,var(--cream) 91%,transparent),color-mix(in srgb,var(--soft) 27%,transparent) 65%),url('assets/flowers.jpg') center/cover}
+.main header button{background:var(--soft)}.tile{background:var(--soft)}.tile:nth-child(2){background:var(--pink)}.tile:nth-child(3){background:var(--purple)}
+.bloom-theme{display:inline-flex;align-items:center;gap:7px;font-size:12px;color:var(--ink);white-space:nowrap}.bloom-theme select{font:inherit;color:var(--ink);background:var(--cream);border:1px solid var(--blue);border-radius:999px;padding:7px 12px;max-width:100%}.auth-theme{align-self:center;margin-bottom:10px}.bloom-home-tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:flex-end}
+.bloom-dashboard{margin-top:30px;text-align:left;display:flex;align-items:center;justify-content:space-between;gap:18px;padding:26px;border-radius:20px;background:linear-gradient(135deg,var(--soft),var(--cream));border:1px solid color-mix(in srgb,var(--blue) 60%,white)}.bloom-dashboard h2{margin:9px 0}.bloom-dashboard p{margin:0;font-size:14px}.bloom-dashboard-link{display:inline-flex;align-items:center;gap:10px;text-decoration:none;white-space:nowrap;color:var(--ink);background:var(--blue);padding:13px 20px;border-radius:999px;transition:transform .25s,box-shadow .25s}.bloom-dashboard-link:hover{transform:translateY(-2px);box-shadow:0 5px 16px color-mix(in srgb,var(--ink) 18%,transparent)}
+@media(max-width:760px){.bloom-dashboard{flex-direction:column;align-items:flex-start;padding:20px}.main header{flex-wrap:wrap}.bloom-home-tools{justify-content:flex-start}}
