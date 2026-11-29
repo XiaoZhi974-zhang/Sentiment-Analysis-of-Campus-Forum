@@ -1,0 +1,142 @@
+(function () {
+  'use strict';
+
+  const CM = window.CampusMind;
+  const $ = function (id) { return document.getElementById(id); };
+
+  const state = {
+    all: [],
+    sentiment: 'all',
+    risk: 'all',
+    source: 'all',
+    search: '',
+    visible: 30
+  };
+
+  function matches(post) {
+    if (state.sentiment !== 'all' && post.sentiment !== state.sentiment) return false;
+    if (state.risk !== 'all' && post.risk_level !== state.risk) return false;
+    if (state.source !== 'all' && post.source !== state.source) return false;
+    if (state.search) {
+      const haystack = ((post.title || '') + ' ' + (post.content || '') + ' ' + (post.author || '')).toLowerCase();
+      if (haystack.indexOf(state.search.toLowerCase()) === -1) return false;
+    }
+    return true;
+  }
+
+  function filtered() {
+    return state.all.filter(matches);
+  }
+
+  function card(post) {
+    const sm = CM.sentimentMeta(post.sentiment);
+    const rm = CM.riskMeta(post.risk_level);
+    const initial = (post.author || '匿').slice(0, 1);
+    const keywords = (post.keywords || []).slice(0, 5).map(function (word) {
+      return '<span class="rounded-full bg-brand-50 px-2 py-0.5 text-[11px] font-medium text-brand-600 dark:bg-brand-500/15 dark:text-brand-400">' + CM.escapeHtml(word) + '</span>';
+    }).join('');
+    const link = post.url
+      ? '<a href="' + CM.escapeHtml(post.url) + '" target="_blank" rel="noopener noreferrer" class="font-medium text-brand-500 hover:text-brand-600">查看原文</a>'
+      : '';
+    return (
+      '<article class="post-enter rounded-2xl border border-gray-200 bg-white p-5 shadow-card dark:border-gray-800 dark:bg-boxdark">' +
+      '<div class="flex flex-wrap items-start justify-between gap-3">' +
+      '<div class="flex min-w-0 items-center gap-3">' +
+      '<span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand-50 text-sm font-semibold text-brand-500 dark:bg-brand-500/15 dark:text-brand-400">' + CM.escapeHtml(initial) + '</span>' +
+      '<div class="min-w-0">' +
+      '<p class="truncate text-sm font-medium text-gray-900 dark:text-white">' + CM.escapeHtml(post.author || '匿名') + '</p>' +
+      '<p class="text-xs text-gray-500 dark:text-gray-400">' + CM.fmtTime(post.created_at) + ' · ' + CM.escapeHtml(CM.sourceLabel(post.source)) + '</p>' +
+      '</div></div>' +
+      '<div class="flex flex-wrap items-center gap-1.5">' +
+      '<span class="rounded-full px-2 py-0.5 text-[11px] font-medium ' + sm.cls + '">' + sm.label + '</span>' +
+      '<span class="rounded-full px-2 py-0.5 text-[11px] font-medium ' + rm.cls + '">' + rm.label + '</span>' +
+      '</div></div>' +
+      '<h3 class="mt-3 text-base font-medium leading-snug text-gray-900 dark:text-white">' + CM.escapeHtml(post.title) + '</h3>' +
+      '<p class="mt-1.5 whitespace-pre-line text-sm leading-relaxed text-gray-600 dark:text-gray-300">' + CM.escapeHtml(post.content) + '</p>' +
+      (keywords ? '<div class="mt-3 flex flex-wrap items-center gap-1.5">' + keywords + '</div>' : '') +
+      '<div class="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-gray-100 pt-3 text-xs dark:border-gray-800">' +
+      '<span class="text-gray-400 dark:text-gray-500">分析依据：' + CM.escapeHtml(post.reason || '—') + '</span>' +
+      '<div class="flex items-center gap-3">' + link + '</div>' +
+      '</div></article>'
+    );
+  }
+
+  function render() {
+    const list = $('feed-list');
+    const items = filtered();
+    $('feed-count').textContent = items.length + ' 条';
+    if (!items.length) {
+      list.innerHTML = '<div class="rounded-2xl border border-dashed border-gray-300 bg-white py-16 text-center text-sm text-gray-400 dark:border-gray-700 dark:bg-boxdark">没有符合条件的帖子，试试调整筛选条件</div>';
+      $('load-more').classList.add('hidden');
+      return;
+    }
+    list.innerHTML = items.slice(0, state.visible).map(card).join('');
+    $('load-more').classList.toggle('hidden', items.length <= state.visible);
+  }
+
+  async function load() {
+    try {
+      const data = await CM.api('/api/posts?limit=200');
+      state.all = data.items;
+      render();
+    } catch (err) {
+      $('feed-list').innerHTML = '<div class="rounded-2xl border border-danger-200 bg-danger-50 py-10 text-center text-sm text-danger-600 dark:border-danger-500/30 dark:bg-danger-500/10 dark:text-danger-500">加载失败，请确认后端已启动：' + CM.escapeHtml(err.message) + '</div>';
+    }
+  }
+
+  function bindFilters() {
+    $('sentiment-tabs').addEventListener('click', function (event) {
+      const button = event.target.closest('[data-sent]');
+      if (!button) return;
+      state.sentiment = button.dataset.sent;
+      state.visible = 30;
+      this.querySelectorAll('.filter-tab').forEach(function (tab) {
+        const active = tab === button;
+        tab.className = 'filter-tab rounded-md px-3 py-1.5 text-xs font-medium ' + (active
+          ? 'bg-white text-gray-900 shadow-sm dark:bg-boxdark dark:text-white'
+          : 'text-gray-500 dark:text-gray-400');
+      });
+      render();
+    });
+
+    $('filter-risk').addEventListener('change', function () {
+      state.risk = this.value;
+      state.visible = 30;
+      render();
+    });
+
+    $('filter-source').addEventListener('change', function () {
+      state.source = this.value;
+      state.visible = 30;
+      render();
+    });
+
+    let timer = null;
+    $('filter-search').addEventListener('input', function () {
+      const value = this.value;
+      clearTimeout(timer);
+      timer = setTimeout(function () {
+        state.search = value.trim();
+        state.visible = 30;
+        render();
+      }, 180);
+    });
+
+    $('load-more').addEventListener('click', function () {
+      state.visible += 30;
+      render();
+    });
+  }
+
+  CM.onFeed(function (message) {
+    if (message.type !== 'post' || !message.post) return;
+    const exists = state.all.some(function (item) { return item.id === message.post.id; });
+    if (exists) return;
+    state.all.unshift(message.post);
+    if (state.all.length > 300) state.all.length = 300;
+    render();
+  });
+
+  bindFilters();
+  load();
+})();

@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI 心理支持 · 心屿 CampusMind</title>
+  <script src="../theme.js"></script>
+  <link rel="stylesheet" href="../theme.css">
+  <script src="vendor/tailwind.js"></script>
+  <script src="js/tailwind-config.js"></script>
+  <link rel="stylesheet" href="css/app.css"><link rel="stylesheet" href="../motion.css">
+<link rel="stylesheet" href="css/premium.css"></head>
+<body class="bg-gray-50 font-sans text-gray-900 antialiased dark:bg-boxdark-2 dark:text-gray-100" data-page="counsel" data-title="AI 心理支持" data-subtitle="先倾听，再一起想办法">
+  <div id="layout"></div>
+
+  <div id="page-content" class="hidden">
+    <div class="grid grid-cols-1 gap-4 lg:grid-cols-3">
+      <section class="flex flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-card dark:border-gray-800 dark:bg-boxdark lg:col-span-2">
+        <header class="flex items-center justify-between gap-3 border-b border-gray-100 px-5 py-4 dark:border-gray-800">
+          <div class="flex items-center gap-3">
+            <span class="flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-br from-brand-500 to-brand-400 text-sm font-semibold text-white">AI</span>
+            <div>
+              <h3 class="text-sm font-semibold text-gray-900 dark:text-white">心屿心理支持助手</h3>
+              <p id="ai-mode" class="flex items-center gap-1.5 text-xs text-gray-500 dark:text-gray-400">
+                <span class="h-1.5 w-1.5 rounded-full bg-success-500"></span>检测服务状态…
+              </p>
+            </div>
+          </div>
+          <button id="chat-clear" type="button" class="rounded-lg border border-gray-300 px-3 py-1.5 text-xs font-medium text-gray-600 transition hover:bg-gray-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-white/5">清空对话</button>
+        </header>
+
+        <div id="risk-banner" class="hidden border-b border-danger-200 bg-danger-50 px-5 py-3 text-xs leading-relaxed text-danger-700 dark:border-danger-500/30 dark:bg-danger-500/10 dark:text-danger-500">
+          检测到高风险表达。你并不孤单：可以拨打 <a href="tel:12356" class="font-semibold underline">12356</a>（全国）或 <a href="tel:01082951332" class="font-semibold underline">010-82951332</a>（北京），也可以前往学校心理中心。请先确认自己此刻是安全的，并联系一位信任的人。
+        </div>
+
+        <div id="chat-messages" class="chat-scroll thin-scroll space-y-4 px-5 py-4"></div>
+
+        <div class="border-t border-gray-100 px-4 py-3 dark:border-gray-800 sm:px-5">
+          <div id="quick-prompts" class="flex flex-wrap gap-2">
+            <button type="button" data-prompt="最近总是失眠，一闭眼就想到论文，很焦虑。" class="rounded-full border border-gray-200 px-3 py-1.5 text-xs text-gray-600 transition hover:border-brand-300 hover:text-brand-600 dark:border-gray-700 dark:text-gray-300">最近总是失眠</button>
+            <button type="button" data-prompt="和室友相处让我很累，但不想把关系弄僵。" class="rounded-full border border-gray-200 px-3 py-1.5 text-xs text-gray-600 transition hover:border-brand-300 hover:text-brand-600 dark:border-gray-700 dark:text-gray-300">室友关系让我很累</button>
+            <button type="button" data-prompt="考试压力大到喘不过气，我是不是很没用？" class="rounded-full border border-gray-200 px-3 py-1.5 text-xs text-gray-600 transition hover:border-brand-300 hover:text-brand-600 dark:border-gray-700 dark:text-gray-300">考试压力很大</button>
+            <button type="button" data-prompt="只是想找个人说说话，不用给我建议也可以。" class="rounded-full border border-gray-200 px-3 py-1.5 text-xs text-gray-600 transition hover:border-brand-300 hover:text-brand-600 dark:border-gray-700 dark:text-gray-300">只想找人说说话</button>
+          </div>
+          <div class="mt-3 flex items-end gap-2">
+            <textarea id="chat-input" rows="2" placeholder="说说你现在的心情…（Enter 发送，Shift + Enter 换行）" class="thin-scroll max-h-32 min-h-[46px] flex-1 resize-none rounded-xl border border-gray-300 bg-white px-3 py-2.5 text-sm text-gray-800 placeholder:text-gray-400 focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-500/20 dark:border-gray-700 dark:bg-boxdark-2 dark:text-gray-100"></textarea>
+            <button id="chat-send" type="button" class="flex h-[46px] items-center gap-1.5 rounded-xl bg-brand-500 px-4 text-sm font-medium text-white transition hover:bg-brand-600 disabled:cursor-not-allowed disabled:opacity-60">
+              发送
+              <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M6 12L3.269 3.126A59.768 59.768 0 0121.485 12 59.77 59.77 0 013.27 20.876L5.999 12zm0 0h7.5"/></svg>
+            </button>
+          </div>
+          <p class="mt-2 text-[11px] text-gray-400 dark:text-gray-500">AI 回复不能替代专业诊断；如出现伤害自己的念头，请立即联系心理中心或拨打 12356。</p>
+        </div>
+      </section>
+
+      <aside class="space-y-4">
+        <div class="rounded-2xl border border-gray-200 bg-white p-5 shadow-card dark:border-gray-800 dark:bg-boxdark">
+          <h3 class="text-base font-semibold text-gray-900 dark:text-white">这里能做什么</h3>
+          <ul class="mt-3 space-y-2 text-sm leading-relaxed text-gray-600 dark:text-gray-300">
+            <li class="flex gap-2"><span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-brand-500"></span>把模糊的情绪说清楚，先被听见。</li>
+            <li class="flex gap-2"><span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-brand-500"></span>获得 1–2 条当下可执行的小建议。</li>
+            <li class="flex gap-2"><span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-brand-500"></span>识别高风险表达，转介线下支持资源。</li>
+          </ul>
+          <a href="appointment.html" class="mt-4 inline-flex items-center gap-1.5 text-sm font-medium text-brand-500 hover:text-brand-600">预约心理老师
+            <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3"/></svg>
+          </a>
+        </div>
+
+        <div class="rounded-2xl border border-gray-200 bg-white p-5 shadow-card dark:border-gray-800 dark:bg-boxdark">
+          <h3 class="text-base font-semibold text-gray-900 dark:text-white">心理援助热线</h3>
+          <div class="mt-3 space-y-2 text-sm">
+            <a href="tel:12356" class="flex items-center justify-between rounded-lg bg-gray-50 px-3 py-2 text-gray-700 transition hover:bg-gray-100 dark:bg-white/5 dark:text-gray-200 dark:hover:bg-white/10"><span>全国心理援助热线</span><span class="font-semibold text-brand-600 dark:text-brand-400">12356</span></a>
+            <a href="tel:01082951332" class="flex items-center justify-between rounded-lg bg-gray-50 px-3 py-2 text-gray-700 transition hover:bg-gray-100 dark:bg-white/5 dark:text-gray-200 dark:hover:bg-white/10"><span>北京心理危机干预中心</span><span class="font-semibold text-brand-600 dark:text-brand-400">010-82951332</span></a>
+            <div class="flex items-center justify-between rounded-lg bg-gray-50 px-3 py-2 text-gray-700 dark:bg-white/5 dark:text-gray-200"><span>校内心理中心</span><span class="font-medium">工作日 8:30–17:30</span></div>
+          </div>
+        </div>
+
+        <div class="rounded-2xl border border-brand-100 bg-brand-50 p-5 dark:border-brand-500/20 dark:bg-brand-500/10">
+          <h3 class="text-base font-semibold text-brand-700 dark:text-brand-300">关于 AI 代理</h3>
+          <p class="mt-2 text-xs leading-relaxed text-brand-700/80 dark:text-brand-300/80">对话经后端 AI 代理转发至大模型，密钥只保存在服务器环境变量中；未配置密钥时自动使用本地规则回复，保证演示可用。</p>
+          <p id="ai-detail" class="mt-2 text-xs text-brand-700/70 dark:text-brand-300/70">正在读取配置…</p>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <script src="js/app.js"></script>
+  <script src="js/counsel.js"></script>
+<script src="../motion.js" defer></script><script src="../premium-motion.js"></script></body>
+</html>
