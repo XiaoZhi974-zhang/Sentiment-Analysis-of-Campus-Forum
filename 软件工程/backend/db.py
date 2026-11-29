@@ -4,11 +4,14 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from datetime import datetime, timedelta
 from pathlib import Path
 
-DB_PATH = Path(__file__).resolve().parent / "data" / "app.db"
+DB_PATH = Path(
+    os.getenv("CM_DB_PATH") or (Path(__file__).resolve().parent / "data" / "app.db")
+)
 DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 
 
@@ -59,6 +62,23 @@ def init_db() -> None:
                 status TEXT NOT NULL DEFAULT '已预约',
                 created_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS analysis_reports (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                window_hours INTEGER NOT NULL,
+                title TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'queued',
+                phase TEXT NOT NULL DEFAULT '',
+                progress INTEGER NOT NULL DEFAULT 0,
+                mode TEXT NOT NULL DEFAULT 'rule',
+                degraded INTEGER NOT NULL DEFAULT 1,
+                ir_json TEXT,
+                error TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_analysis_status ON analysis_reports(status);
+            CREATE INDEX IF NOT EXISTS idx_analysis_created ON analysis_reports(created_at);
             """
         )
 
@@ -254,3 +274,143 @@ def list_appointments(student_name: str | None = None, limit: int = 50) -> list[
             params,
         ).fetchall()
     return [dict(row) for row in rows]
+
+
+def list_posts_since(hours: int = 24, limit: int = 200) -> list[dict]:
+    """按时间窗口取帖子，用于深度分析快照。"""
+    hours = max(1, min(hours, 72))
+    limit = max(1, min(limit, 500))
+    cutoff = datetime.now().astimezone() - timedelta(hours=hours)
+    conn = get_conn()
+    try:
+        rows = conn.execute(
+            """
+            SELECT * FROM posts
+            WHERE datetime(created_at) >= datetime(?)
+            ORDER BY datetime(created_at) DESC, id DESC
+            LIMIT ?
+            """,
+            (cutoff.isoformat(timespec="seconds"), limit),
+        ).fetchall()
+    finally:
+        conn.close()
+    return [_row_to_post(row) for row in rows]
+
+
+_ANALYSIS_SUMMARY_FIELDS = (
+    "id",
+    "window_hours",
+    "title",
+    "status",
+    "phase",
+    "progress",
+    "mode",
+    "degraded",
+    "error",
+    "created_at",
+    "updated_at",
+)
+
+
+def _report_summary(row: sqlite3.Row) -> dict:
+    item = {key: row[key] for key in _ANALYSIS_SUMMARY_FIELDS}
+    item["degraded"] = bool(item["degraded"])
+    return item
+
+
+def insert_analysis_report(window_hours: int, title: str) -> dict:
+    timestamp = now_iso()
+    conn = get_conn()
+    try:
+        cursor = conn.execute(
+            """
+            INSERT INTO analysis_reports
+                (window_hours, title, status, phase, progress, mode, degraded, created_at, updated_at)
+            VALUES (?, ?, 'queued', '', 0, 'rule', 1, ?, ?)
+            """,
+            (int(window_hours), title, timestamp, timestamp),
+        )
+        conn.commit()
+        row = conn.execute(
+            "SELECT * FROM analysis_reports WHERE id = ?", (cursor.lastrowid,)
+        ).fetchone()
+    finally:
+        conn.close()
+    return _report_summary(row)
+
+
+def update_analysis_report(report_id: int, **fields) -> bool:
+    allowed = {"title", "status", "phase", "progress", "mode", "degraded", "ir_json", "error"}
+    updates = {key: value for key, value in fields.items() if key in allowed}
+    if not updates:
+        return False
+    updates["updated_at"] = now_iso()
+    assignments = ", ".join(f"{key} = ?" for key in updates)
+    params = list(updates.values()) + [report_id]
+    conn = get_conn()
+    try:
+        cursor = conn.execute(
+            f"UPDATE analysis_reports SET {assignments} WHERE id = ?", params
+        )
+        conn.commit()
+        return cursor.rowcount > 0
+    finally:
+        conn.close()
+
+
+def get_analysis_report(report_id: int) -> dict | None:
+    conn = get_conn()
+    try:
+        row = conn.execute(
+            "SELECT * FROM analysis_reports WHERE id = ?", (report_id,)
+        ).fetchone()
+    finally:
+        conn.close()
+    if not row:
+        return None
+    item = _report_summary(row)
+    raw = row["ir_json"]
+    if raw:
+        try:
+            item["ir"] = json.loads(raw)
+        except ValueError:
+            item["ir"] = None
+    else:
+        item["ir"] = None
+    return item
+
+
+def list_analysis_reports(limit: int = 20) -> list[dict]:
+    limit = max(1, min(limit, 100))
+    conn = get_conn()
+    try:
+        rows = conn.execute(
+            """
+            SELECT id, window_hours, title, status, phase, progress, mode,
+                   degraded, error, created_at, updated_at
+            FROM analysis_reports
+            ORDER BY id DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+    finally:
+        conn.close()
+    return [_report_summary(row) for row in rows]
+
+
+def mark_interrupted_analysis_reports() -> int:
+    conn = get_conn()
+    try:
+        cursor = conn.execute(
+            """
+            UPDATE analysis_reports
+            SET status = 'failed', error = '服务重启导致任务中断', updated_at = ?
+            WHERE status IN ('queued', 'running')
+            """,
+            (now_iso(),),
+        )
+        conn.commit()
+        return cursor.rowcount
+    finally:
+        conn.close()

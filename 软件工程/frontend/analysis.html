@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>深度分析 · 心屿 CampusMind</title>
+  <script>
+    try {
+      if (localStorage.getItem('cm-theme') === 'dark' || (!localStorage.getItem('cm-theme') && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+        document.documentElement.classList.add('dark');
+      }
+    } catch (e) {}
+  </script>
+  <script src="vendor/tailwind.js"></script>
+  <script src="js/tailwind-config.js"></script>
+  <link rel="stylesheet" href="css/app.css">
+  <script src="vendor/echarts.min.js"></script>
+</head>
+<body class="bg-gray-50 font-sans text-gray-900 antialiased dark:bg-boxdark-2 dark:text-gray-100" data-page="analysis" data-title="深度分析" data-subtitle="多角色 Agent 协作生成校园情绪分析报告">
+  <div id="layout"></div>
+
+  <div id="page-content" class="hidden space-y-5">
+    <section class="grid grid-cols-1 gap-4 lg:grid-cols-3">
+      <div class="rounded-2xl border border-gray-200 bg-white p-5 shadow-card dark:border-gray-800 dark:bg-boxdark lg:col-span-2">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 class="text-base font-semibold text-gray-900 dark:text-white">发起深度分析</h3>
+            <p class="text-xs text-gray-500 dark:text-gray-400">情绪 / 话题 / 行动三个 Agent 并行分析站内帖子，由主持人汇总为分章节报告。</p>
+          </div>
+          <span id="run-status" class="rounded-full bg-gray-100 px-2.5 py-1 text-xs font-medium text-gray-600 dark:bg-white/10 dark:text-gray-300">空闲</span>
+        </div>
+
+        <div class="mt-4 flex flex-wrap items-end gap-3">
+          <label class="block text-xs font-medium text-gray-600 dark:text-gray-300" for="analysis-hours">分析窗口
+            <select id="analysis-hours" class="mt-1 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-800 focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-500/20 dark:border-gray-700 dark:bg-boxdark-2 dark:text-gray-100">
+              <option value="12">近 12 小时</option>
+              <option value="24" selected>近 24 小时</option>
+              <option value="72">近 72 小时</option>
+            </select>
+          </label>
+          <button id="analysis-start" type="button" class="rounded-lg bg-brand-500 px-4 py-2 text-sm font-medium text-white transition hover:bg-brand-600 disabled:cursor-not-allowed disabled:opacity-60">开始分析</button>
+          <button id="analysis-cancel" type="button" class="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-white/5" disabled>取消</button>
+          <span id="analysis-mode" class="hidden rounded-full px-2 py-0.5 text-[11px] font-medium"></span>
+        </div>
+
+        <div class="mt-4">
+          <div class="flex items-center justify-between text-xs text-gray-500 dark:text-gray-400">
+            <span id="analysis-phase">等待开始</span>
+            <span id="analysis-percent">0%</span>
+          </div>
+          <div class="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-gray-100 dark:bg-white/10">
+            <div id="analysis-bar" class="h-full rounded-full bg-brand-500 transition-all duration-500" style="width:0%"></div>
+          </div>
+          <p id="analysis-message" class="mt-2 text-xs text-gray-500 dark:text-gray-400">选择窗口后点击「开始分析」；未配置 AI Key 时使用本地规则生成完整报告。</p>
+        </div>
+      </div>
+
+      <aside class="rounded-2xl border border-gray-200 bg-white p-5 shadow-card dark:border-gray-800 dark:bg-boxdark">
+        <h3 class="text-base font-semibold text-gray-900 dark:text-white">Agent 协作时间线</h3>
+        <p class="text-xs text-gray-500 dark:text-gray-400">实时汇报每个角色的分析进度</p>
+        <div id="analysis-timeline" class="mt-3 max-h-[320px] space-y-2.5 overflow-y-auto pr-1">
+          <p class="py-6 text-center text-sm text-gray-400">尚未开始</p>
+        </div>
+      </aside>
+    </section>
+
+    <section class="grid grid-cols-1 gap-4 lg:grid-cols-3">
+      <div id="report-root" class="space-y-4 lg:col-span-2">
+        <div class="rounded-2xl border border-dashed border-gray-300 bg-white/60 p-12 text-center dark:border-gray-700 dark:bg-white/[0.02]">
+          <p class="text-sm font-medium text-gray-600 dark:text-gray-300">报告区域</p>
+          <p class="mt-1 text-xs text-gray-400 dark:text-gray-500">发起分析后，这里会实时展示进度并最终呈现图文报告。</p>
+        </div>
+      </div>
+
+      <aside class="rounded-2xl border border-gray-200 bg-white p-5 shadow-card dark:border-gray-800 dark:bg-boxdark">
+        <div class="flex items-center justify-between">
+          <h3 class="text-base font-semibold text-gray-900 dark:text-white">历史报告</h3>
+          <button id="analysis-refresh" type="button" class="text-xs font-medium text-brand-500 hover:text-brand-600">刷新</button>
+        </div>
+        <p class="text-xs text-gray-500 dark:text-gray-400">点击可回看已生成的报告</p>
+        <div id="analysis-history" class="mt-3 space-y-2">
+          <p class="py-6 text-center text-sm text-gray-400">加载中…</p>
+        </div>
+      </aside>
+    </section>
+
+    <p class="px-1 text-xs leading-relaxed text-gray-400 dark:text-gray-500">
+      说明：报告仅基于站内帖子数据，不构成医学诊断。若出现自伤、自杀等高风险表达，请及时联系学校心理健康教育中心、辅导员，或拨打心理援助热线 12356（北京 010-82951332）。
+    </p>
+  </div>
+
+  <script src="js/app.js"></script>
+  <script src="js/report-render.js"></script>
+  <script src="js/analysis.js"></script>
+</body>
+</html>
