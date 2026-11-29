@@ -39,6 +39,10 @@ def _model() -> str:
     return os.getenv("AI_MODEL", "deepseek-chat")
 
 
+class AIUnavailable(RuntimeError):
+    """未配置密钥或上游不可用，调用方应回退到规则逻辑。"""
+
+
 def enabled() -> bool:
     return bool(_api_key())
 
@@ -97,7 +101,9 @@ async def _fallback_stream(messages: list[dict]) -> AsyncIterator[str]:
         await asyncio.sleep(0.03)
 
 
-async def stream_chat(messages: list[dict]) -> AsyncIterator[str]:
+async def stream_chat(
+    messages: list[dict], system_prompt: str = SYSTEM_PROMPT
+) -> AsyncIterator[str]:
     api_key = _api_key()
     if not api_key:
         async for chunk in _fallback_stream(messages):
@@ -106,7 +112,7 @@ async def stream_chat(messages: list[dict]) -> AsyncIterator[str]:
 
     payload = {
         "model": _model(),
-        "messages": [{"role": "system", "content": SYSTEM_PROMPT}, *messages],
+        "messages": [{"role": "system", "content": system_prompt}, *messages],
         "stream": True,
         "temperature": 0.7,
     }
@@ -143,3 +149,46 @@ async def stream_chat(messages: list[dict]) -> AsyncIterator[str]:
         yield "（连接 AI 服务失败，已切换为本地回复）\n\n"
         async for chunk in _fallback_stream(messages):
             yield chunk
+
+
+async def complete(
+    messages: list[dict],
+    system_prompt: str = SYSTEM_PROMPT,
+    temperature: float = 0.3,
+    timeout: float = 45.0,
+    max_tokens: int = 800,
+) -> str:
+    """非流式补全，供分析 Agent 使用；不可用时抛 AIUnavailable。"""
+    api_key = _api_key()
+    if not api_key:
+        raise AIUnavailable("未配置 AI_API_KEY")
+
+    payload = {
+        "model": _model(),
+        "messages": [{"role": "system", "content": system_prompt}, *messages],
+        "stream": False,
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+    }
+    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+    url = f"{_base_url()}/chat/completions"
+
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=10.0)) as client:
+            response = await client.post(url, json=payload, headers=headers)
+    except Exception as exc:  # noqa: BLE001
+        raise AIUnavailable(f"AI 请求失败：{type(exc).__name__}") from exc
+
+    if response.status_code != 200:
+        raise AIUnavailable(f"AI 服务返回 {response.status_code}")
+    try:
+        data = response.json()
+    except ValueError as exc:
+        raise AIUnavailable("AI 返回内容不是 JSON") from exc
+    choices = data.get("choices") or []
+    if not choices:
+        raise AIUnavailable("AI 返回为空")
+    content = (choices[0].get("message") or {}).get("content") or ""
+    if not content.strip():
+        raise AIUnavailable("AI 回复为空")
+    return content

@@ -22,7 +22,7 @@ import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -34,6 +34,7 @@ if str(BASE_DIR) not in sys.path:
 
 import db  # noqa: E402
 from services import ai_proxy  # noqa: E402
+from services.analysis_engine import AnalysisEngine  # noqa: E402
 from services.doctors import get_doctor, list_doctors  # noqa: E402
 from services.probe_manager import ProbeManager  # noqa: E402
 from services.seed import seed_if_empty  # noqa: E402
@@ -44,11 +45,15 @@ FRONTEND_DIR = BASE_DIR.parent / "frontend"
 
 hub = FeedHub()
 manager = ProbeManager(hub.broadcast)
+analysis_engine = AnalysisEngine()
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     db.init_db()
+    interrupted = db.mark_interrupted_analysis_reports()
+    if interrupted:
+        print(f"[analysis] 已标记 {interrupted} 个中断的分析任务", flush=True)
     inserted = seed_if_empty()
     if inserted:
         print(f"[seed] 已写入 {inserted} 条演示帖子", flush=True)
@@ -57,6 +62,7 @@ async def lifespan(app: FastAPI):
         interval = float(os.getenv("PROBE_INTERVAL", "20"))
         await manager.start(source, interval)
     yield
+    await analysis_engine.shutdown()
     await manager.stop()
 
 
@@ -99,6 +105,10 @@ class RiskIn(BaseModel):
     risk_level: str
 
 
+class AnalysisIn(BaseModel):
+    hours: int = Field(default=24, ge=1, le=72)
+
+
 @app.get("/api/health")
 def health() -> dict:
     return {
@@ -107,6 +117,7 @@ def health() -> dict:
         "ws_clients": hub.count,
         "ai_enabled": ai_proxy.enabled(),
         "probe": manager.status(),
+        "analysis": analysis_engine.status(),
     }
 
 
@@ -224,6 +235,53 @@ async def api_ai_chat(payload: ChatIn) -> StreamingResponse:
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+@app.post("/api/analysis", status_code=201)
+async def api_analysis_start(payload: AnalysisIn) -> dict:
+    hours = max(1, min(payload.hours, 72))
+    try:
+        run = await analysis_engine.start(hours)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"id": run.id, "status": run.status, "hours": hours}
+
+
+@app.get("/api/analysis")
+def api_analysis_list(limit: int = 20) -> dict:
+    return {"items": db.list_analysis_reports(limit=limit)}
+
+
+@app.get("/api/analysis/{report_id}")
+def api_analysis_detail(report_id: int) -> dict:
+    record = db.get_analysis_report(report_id)
+    if not record:
+        raise HTTPException(status_code=404, detail="分析报告不存在")
+    return record
+
+
+@app.get("/api/analysis/{report_id}/stream")
+async def api_analysis_stream(
+    report_id: int, request: Request, after: int = 0
+) -> StreamingResponse:
+    run = analysis_engine.get_run(report_id)
+    if not run:
+        raise HTTPException(status_code=404, detail="任务不存在或服务已重启，请查看历史报告")
+    last_event = request.headers.get("last-event-id")
+    if last_event and last_event.strip().isdigit():
+        after = int(last_event.strip())
+    return StreamingResponse(
+        analysis_engine.stream(run, after),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@app.post("/api/analysis/{report_id}/cancel")
+async def api_analysis_cancel(report_id: int) -> dict:
+    if not await analysis_engine.cancel(report_id):
+        raise HTTPException(status_code=409, detail="任务不在运行中")
+    return {"ok": True}
 
 
 @app.websocket("/ws/feed")
