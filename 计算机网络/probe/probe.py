@@ -161,8 +161,8 @@ def parse_rfc822(value: str) -> str:
         if parsed.tzinfo is None:
             return parsed.isoformat(timespec="seconds")
         return parsed.astimezone().isoformat(timespec="seconds")
-    except (TypeError, ValueError):
-        return now_iso()
+    except (TypeError, ValueError, OverflowError):
+        return ""
 
 
 def fetch_smth(state: dict):
@@ -221,7 +221,7 @@ def fetch_baidu(state: dict):
                         "title": word,
                         "content": content,
                         "url": entry.get("url") or "",
-                        "published_at": now_iso(),
+                        "published_at": "",
                     }
                 )
                 if len(items) >= 20:

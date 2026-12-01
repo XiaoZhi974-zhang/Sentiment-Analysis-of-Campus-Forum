@@ -158,7 +158,7 @@
       '<div class="min-w-0 flex-1">' +
       '<div class="flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400">' +
       '<span class="font-medium text-gray-700 dark:text-gray-200">' + CM.escapeHtml(post.author || '匿名') + '</span>' +
-      '<span>' + CM.fmtTime(post.created_at) + '</span>' +
+      '<span>' + CM.postTime(post) + '</span>' +
       '<span class="rounded bg-gray-100 px-1.5 py-0.5 text-[11px] text-gray-600 dark:bg-white/10 dark:text-gray-300">' + CM.escapeHtml(CM.sourceLabel(post.source)) + '</span>' +
       '<span class="rounded-full px-2 py-0.5 text-[11px] font-medium ' + sm.cls + '">' + sm.label + '</span>' +
       '<span class="rounded-full px-2 py-0.5 text-[11px] font-medium ' + rm.cls + '">' + rm.label + '</span>' +

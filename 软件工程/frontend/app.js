@@ -2,7 +2,7 @@
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const login=$('#login'), intro=$('#intro'), home=$('#home'), stage=$('#stage');
 const reduce=matchMedia('(prefers-reduced-motion: reduce)');
-let screen='login', registering=false, chapter=0, auto=true, started=0, lastFrame=0, transitionTimer, lastWheel=0, swipe=null;
+let screen='landing', registering=false, chapter=0, auto=true, started=0, lastFrame=0, transitionTimer, lastWheel=0, swipe=null;
 let bloom=0,wash=0,mx=0,my=0,tx=0,ty=0,cursorX=0,cursorY=0,glowX=0,glowY=0,inside=false, mode='normal',modeUntil=0;
 const durations=[4800,6000];
 const clamp=(n,a,b)=>Math.min(b,Math.max(a,n));
@@ -45,10 +45,10 @@ function setChapter(n,{manual=false,point=null,force=false}={}){
   $('#chapterNum').textContent=String(n+1).padStart(2,'0');$('#prevScene').disabled=n===0;$('#nextScene').disabled=n===2;
   if(n===2)setAuto(false);if(n!==2){mode='normal';modeUntil=0;$$('.mood').forEach(b=>b.setAttribute('aria-pressed','false'));$('#moodText').textContent='选择一份春日礼物，感受花瓣、微风与光的回应。';}
 }
-function onLoginSuccess(name){if(screen!=='login')return;screen='intro';$('#welcome').textContent=`${name}，在春光里，遇见美好。`;login.hidden=true;intro.hidden=false;intro.classList.remove('leaving');bloom=wash=mx=my=tx=ty=0;stage.style.setProperty('--bloom',0);stage.style.setProperty('--wash',0);stage.style.setProperty('--cx','50%');stage.style.setProperty('--cy','50%');stageFX.resize(true);setChapter(0,{force:true});setAuto(true);stage.focus({preventScroll:true});}
+function onLoginSuccess(name){if(screen!=='login')return;landingVisible(false);screen='intro';$('#welcome').textContent=`${name}，在春光里，遇见美好。`;login.hidden=true;intro.hidden=false;intro.classList.remove('leaving');bloom=wash=mx=my=tx=ty=0;stage.style.setProperty('--bloom',0);stage.style.setProperty('--wash',0);stage.style.setProperty('--cx','50%');stage.style.setProperty('--cy','50%');stageFX.resize(true);setChapter(0,{force:true});setAuto(true);stage.focus({preventScroll:true});}
 function showHome(){if(screen!=='intro')return;screen='home';setAuto(false);sessionStorage.setItem(introKey,signedInUser);home.hidden=false;window.Workspace.open();intro.classList.add('leaving');clearTimeout(transitionTimer);transitionTimer=setTimeout(()=>{intro.hidden=true;intro.classList.remove('leaving');},reduce.matches?0:650);$('#logout').focus({preventScroll:true});}
 $('#skip').onclick=showHome;$('#enterHome').onclick=showHome;
-$('#logout').onclick=async()=>{if(authBusy)return;authBusy=true;$('#logout').disabled=true;try{await authAPI('logout',{});sessionStorage.removeItem(introKey);signedInUser='';window.Workspace.clear();clearTimeout(transitionTimer);screen='login';home.hidden=true;intro.hidden=true;intro.classList.remove('leaving');login.hidden=false;$('#loginForm').reset();$('#registerForm').reset();$('#inviteWrap').hidden=true;$$('[data-toggle]').forEach(b=>{ $('#'+b.dataset.toggle).type='password';b.textContent='显示';b.setAttribute('aria-label','显示密码');});authView(false);loginFX.resize(true);$('#username').focus({preventScroll:true});}catch(error){alert(error.message);}finally{authBusy=false;$('#logout').disabled=false;}};
+$('#logout').onclick=async()=>{if(authBusy)return;authBusy=true;$('#logout').disabled=true;try{await authAPI('logout',{});sessionStorage.removeItem(introKey);signedInUser='';window.Workspace.clear();clearTimeout(transitionTimer);screen='login';home.hidden=true;intro.hidden=true;intro.classList.remove('leaving');login.hidden=false;$('#loginForm').reset();$('#registerForm').reset();$('#inviteWrap').hidden=true;$$('[data-toggle]').forEach(b=>{ $('#'+b.dataset.toggle).type='password';b.textContent='显示';b.setAttribute('aria-label','显示密码');});authView(false);showLanding();landingFrame.focus({preventScroll:true});}catch(error){alert(error.message);}finally{authBusy=false;$('#logout').disabled=false;}};
 function point(e){const r=stage.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top};}
 $('#openBloom').onclick=e=>setChapter(1,{manual:true,point:e.detail?point(e):null});$('#openGarden').onclick=()=>setChapter(2,{manual:true});
 $('#prevScene').onclick=()=>setChapter(chapter-1,{manual:true});$('#nextScene').onclick=()=>setChapter(chapter+1,{manual:true});
@@ -83,5 +83,14 @@ function frame(t){const dt=Math.min(.05,(t-(lastFrame||t))/1000);lastFrame=t;if(
  }requestAnimationFrame(frame);}
 requestAnimationFrame(frame);
 
+
+const landingFrame=$('#landingFrame');
+function landingVisible(visible){landingFrame.hidden=!visible;landingFrame.contentWindow?.postMessage({type:'heartisland:landing-state',visible},location.origin);}
+landingFrame.addEventListener('load',()=>landingVisible(screen==='landing'));
+function showLanding(){screen='landing';login.hidden=true;intro.hidden=true;home.hidden=true;landingVisible(true);}
+function openLandingAuth(isRegister){if(authBusy)return;screen='login';landingVisible(false);intro.hidden=true;home.hidden=true;login.hidden=false;authView(isRegister);loginFX.resize(true);$(isRegister?'#regName':'#username').focus({preventScroll:true});}
+$('#returnLanding').onclick=()=>{if(!authBusy){message('');showLanding();}};
+window.addEventListener('message',event=>{if(event.origin!==location.origin||event.source!==landingFrame.contentWindow||event.data?.type!=='heartisland:open-auth'||screen!=='landing')return;if(['login','register'].includes(event.data.action))openLandingAuth(event.data.action==='register');});
+
 // Restore the existing authenticated session and skip the intro when returning from the dashboard.
-authAPI('me').then(data=>{signedInUser=data.username;window.Workspace.setUser(data);if(sessionStorage.getItem(introKey)===signedInUser||new URLSearchParams(location.search).has('home')){screen='home';setAuto(false);$('#welcome').textContent=`${signedInUser}，在春光里，遇见美好。`;login.hidden=true;intro.hidden=true;home.hidden=false;window.Workspace.open();sessionStorage.setItem(introKey,signedInUser);if(location.search)history.replaceState(null,'',location.pathname);}else onLoginSuccess(signedInUser);}).catch(()=>{login.hidden=false;loginFX.resize(true);});
+authAPI('me').then(data=>{screen='login';landingVisible(false);signedInUser=data.username;window.Workspace.setUser(data);if(sessionStorage.getItem(introKey)===signedInUser||new URLSearchParams(location.search).has('home')){screen='home';setAuto(false);$('#welcome').textContent=`${signedInUser}，在春光里，遇见美好。`;login.hidden=true;intro.hidden=true;home.hidden=false;window.Workspace.open();sessionStorage.setItem(introKey,signedInUser);if(location.search)history.replaceState(null,'',location.pathname);}else onLoginSuccess(signedInUser);}).catch(()=>{const action=new URLSearchParams(location.search).get('auth');if(action==='login'||action==='register'){openLandingAuth(action==='register');history.replaceState(null,'',location.pathname);}else showLanding();});
