@@ -66,6 +66,18 @@
     return pad(date.getMonth() + 1) + '-' + pad(date.getDate()) + ' ' + hm;
   }
 
+  function postTime(post) {
+    const valid = value => typeof value === 'string' && value.trim() && Number.isFinite(new Date(value).getTime());
+    const published = post.source !== 'baidu' && valid(post.published_at) ? post.published_at : null;
+    const collected = valid(post.created_at) ? post.created_at : null;
+    const iso = published || collected;
+    if (!iso) return '时间未知';
+    const format = value => new Date(value).toLocaleString('zh-CN', {hour12:false});
+    const label = published ? (['mock','seed'].includes(post.source) ? '模拟发布于 ' : '发布于 ') : '采集于 ';
+    const title = collected ? '采集时间：' + format(collected) + (published ? '' : '；数据源未提供有效发帖时间') : '采集时间未知';
+    return '<time datetime="' + escapeHtml(iso) + '" title="' + escapeHtml(title) + '">' + escapeHtml(label + format(iso)) + '</time>';
+  }
+
   function sentimentMeta(value) {
     return SENTIMENT[value] || SENTIMENT.neutral;
   }
@@ -381,6 +393,7 @@
     escapeHtml: escapeHtml,
     renderText: renderText,
     fmtTime: fmtTime,
+    postTime: postTime,
     icon: icon,
     sentimentMeta: sentimentMeta,
     riskMeta: riskMeta,

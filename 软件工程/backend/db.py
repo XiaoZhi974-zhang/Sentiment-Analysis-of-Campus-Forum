@@ -101,7 +101,7 @@ def insert_post(post: dict) -> dict | None:
         "title": (post.get("title") or "").strip() or "（无标题）",
         "content": post.get("content") or "",
         "url": post.get("url") or "",
-        "published_at": post.get("published_at") or now_iso(),
+        "published_at": post.get("published_at") or None,
         "sentiment": post.get("sentiment") or "neutral",
         "score": float(post.get("score") or 0),
         "keywords": json.dumps(post.get("keywords") or [], ensure_ascii=False),

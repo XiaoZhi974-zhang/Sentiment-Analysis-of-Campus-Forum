@@ -37,7 +37,7 @@
       '<div class="flex min-w-0 gap-3">' +
       '<span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-50 text-sm font-semibold text-brand-500 dark:bg-brand-500/15 dark:text-brand-400">' + CM.escapeHtml(initial) + '</span>' +
       '<div class="min-w-0">' +
-      '<p class="text-xs text-gray-500 dark:text-gray-400">' + CM.escapeHtml(post.author || '匿名') + ' · ' + CM.fmtTime(post.created_at) + ' · ' + CM.escapeHtml(CM.sourceLabel(post.source)) + '</p>' +
+      '<p class="text-xs text-gray-500 dark:text-gray-400">' + CM.escapeHtml(post.author || '匿名') + ' · ' + CM.postTime(post) + ' · ' + CM.escapeHtml(CM.sourceLabel(post.source)) + '</p>' +
       '<h4 class="mt-1 text-sm font-medium leading-snug text-gray-900 dark:text-white">' + CM.escapeHtml(post.title) + '</h4>' +
       '<p class="mt-1 line-clamp-3 text-xs leading-relaxed text-gray-600 dark:text-gray-300">' + CM.escapeHtml(post.content) + '</p>' +
       (keywords ? '<div class="mt-2 flex flex-wrap gap-1.5">' + keywords + '</div>' : '') +

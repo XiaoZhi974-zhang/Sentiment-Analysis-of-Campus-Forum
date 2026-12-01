@@ -101,6 +101,9 @@ async def require_login(request: Request, call_next):
     response = await call_next(request)
     if protected_api or protected_page or path.startswith("/api/auth/"):
         response.headers["Cache-Control"] = "no-store"
+    elif path == "/" or path.endswith((".html", ".js", ".css")):
+        # Revalidate local UI assets so fixes do not remain hidden by browser cache.
+        response.headers["Cache-Control"] = "no-cache"
     return response
 
 
@@ -136,6 +139,12 @@ class RiskIn(BaseModel):
 
 class AnalysisIn(BaseModel):
     hours: int = Field(default=24, ge=1, le=72)
+
+
+@app.get("/api/network/ping")
+async def network_ping() -> dict:
+    """Authenticated application RTT target; no business queries or external I/O."""
+    return {"ok": True}
 
 
 @app.get("/api/health")
@@ -325,7 +334,17 @@ async def ws_feed(websocket: WebSocket) -> None:
     try:
         await websocket.send_json({"type": "hello", "posts": db.count_posts()})
         while True:
-            await websocket.receive_text()
+            message = await websocket.receive_text()
+            # Preserve legacy text keepalives; diagnostics use bounded JSON pings.
+            if len(message) <= 200:
+                try:
+                    payload = json.loads(message)
+                except (ValueError, TypeError):
+                    continue
+                if isinstance(payload, dict) and payload.get("type") == "ping":
+                    ping_id = payload.get("id")
+                    if isinstance(ping_id, str) and len(ping_id) <= 80:
+                        await websocket.send_json({"type": "pong", "id": ping_id})
     except WebSocketDisconnect:
         await hub.disconnect(websocket)
     except Exception:  # noqa: BLE001

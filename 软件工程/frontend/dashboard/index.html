@@ -10,7 +10,7 @@
   <script src="js/tailwind-config.js"></script>
   <link rel="stylesheet" href="css/app.css"><link rel="stylesheet" href="../motion.css">
   <script src="vendor/echarts.min.js"></script>
-<link rel="stylesheet" href="css/premium.css"></head>
+<link rel="stylesheet" href="css/premium.css"><link rel="stylesheet" href="../network-monitor.css"></head>
 <body class="bg-gray-50 font-sans text-gray-900 antialiased dark:bg-boxdark-2 dark:text-gray-100" data-page="home" data-title="总览" data-subtitle="实时掌握校园墙情绪与风险动态">
   <div id="layout"></div>
 
@@ -29,6 +29,8 @@
         </div>
       </div>
     </section>
+
+    <section id="dashboard-network" aria-label="网络与采集链路状态"></section>
 
     <!-- 指标卡 -->
     <section class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -159,7 +161,9 @@
     </section>
   </div>
 
-  <script src="js/app.js"></script>
-  <script src="js/home.js"></script>
+  <script src="js/app.js?v=20261201-posttime2"></script>
+  <script src="js/home.js?v=20261201-posttime2"></script>
+  <script src="../network-monitor.js"></script>
+  <script src="js/network-status.js"></script>
 <script src="../motion.js" defer></script><script src="../premium-motion.js"></script></body>
 </html>
