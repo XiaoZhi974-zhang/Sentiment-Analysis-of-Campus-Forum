@@ -148,10 +148,19 @@
     }
   }
 
+  // 帖子来源标签：狐友（中财论坛）用 external_id 前缀区分，树洞用 ui: 前缀
+  function postSourceLabel(post) {
+    const xid = post.external_id || '';
+    if (xid.indexOf('huyou:') === 0) return '中财论坛';
+    if (xid.indexOf('ui:') === 0) return '中财树洞';
+    return CM.sourceLabel(post.source);
+  }
+
   function postRow(post) {
     const sm = CM.sentimentMeta(post.sentiment);
     const rm = CM.riskMeta(post.risk_level);
     const initial = (post.author || '匿').slice(0, 1);
+    const srcLabel = postSourceLabel(post);
     return (
       '<div class="post-enter flex gap-3 py-4">' +
       '<span class="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-50 text-sm font-semibold text-brand-500 dark:bg-brand-500/15 dark:text-brand-400">' + CM.escapeHtml(initial) + '</span>' +
@@ -159,7 +168,7 @@
       '<div class="flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400">' +
       '<span class="font-medium text-gray-700 dark:text-gray-200">' + CM.escapeHtml(post.author || '匿名') + '</span>' +
       '<span>' + CM.postTime(post) + '</span>' +
-      '<span class="rounded bg-gray-100 px-1.5 py-0.5 text-[11px] text-gray-600 dark:bg-white/10 dark:text-gray-300">' + CM.escapeHtml(CM.sourceLabel(post.source)) + '</span>' +
+      '<span class="rounded bg-gray-100 px-1.5 py-0.5 text-[11px] text-gray-600 dark:bg-white/10 dark:text-gray-300">' + CM.escapeHtml(srcLabel) + '</span>' +
       '<span class="rounded-full px-2 py-0.5 text-[11px] font-medium ' + sm.cls + '">' + sm.label + '</span>' +
       '<span class="rounded-full px-2 py-0.5 text-[11px] font-medium ' + rm.cls + '">' + rm.label + '</span>' +
       '</div>' +
@@ -171,13 +180,26 @@
 
   async function loadRecent() {
     try {
-      const data = await CM.api('/api/posts?limit=6');
+      const data = await CM.api('/api/posts?limit=50');
       const box = $('recent-posts');
       if (!data.items.length) {
         box.innerHTML = '<p class="py-10 text-center text-sm text-gray-400">暂无帖子，等待探针采集…</p>';
         return;
       }
-      box.innerHTML = data.items.map(postRow).join('');
+      // 最新帖子：中财树洞与中财论坛各取最新 3 条，按时间倒序合并展示；
+      // 某一来源无帖时用另一来源补齐，保证两源都能看到。
+      const shudong = data.items.filter(function (p) { return (p.external_id || '').indexOf('ui:') === 0; });
+      const forum = data.items.filter(function (p) { return (p.external_id || '').indexOf('huyou:') === 0; });
+      const picks = shudong.slice(0, 3).concat(forum.slice(0, 3));
+      const used = {};
+      picks.forEach(function (p) { used[p.id] = true; });
+      data.items.forEach(function (p) {
+        if (!used[p.id] && picks.length < 6) { used[p.id] = true; picks.push(p); }
+      });
+      picks.sort(function (a, b) {
+        return String(b.created_at || '').localeCompare(String(a.created_at || ''));
+      });
+      box.innerHTML = picks.map(postRow).join('');
     } catch (err) {
       $('recent-posts').innerHTML = '<p class="py-10 text-center text-sm text-gray-400">加载失败，请确认后端已启动</p>';
     }
@@ -189,7 +211,6 @@
     const chipDot = $('probe-chip-dot');
     if (chipText) chipText.textContent = status.running ? '运行中' : '已停止';
     if (chipDot) chipDot.className = 'h-1.5 w-1.5 rounded-full ' + (status.running ? 'bg-success-500' : 'bg-gray-400');
-    if (status.source && $('probe-source')) $('probe-source').value = status.source;
     if (status.interval && $('probe-interval')) $('probe-interval').value = Math.round(status.interval);
     if ($('probe-start')) $('probe-start').disabled = !!status.running;
     if ($('probe-stop')) $('probe-stop').disabled = !status.running;
@@ -227,7 +248,7 @@
 
   function bindProbe() {
     $('probe-start').addEventListener('click', async function () {
-      const source = $('probe-source').value;
+      const source = 'campus_wall'; // 唯一数据源：校园墙（狐友中财论坛 + 中财树洞）
       const interval = Math.max(5, Number($('probe-interval').value) || 20);
       this.disabled = true;
       try {

@@ -7,7 +7,7 @@
 
 环境变量：
     PROBE_AUTOSTART=1  启动时自动拉起探针（默认 1）
-    PROBE_SOURCE=smth  探针数据源 smth / baidu / mock
+    PROBE_SOURCE=campus_wall  探针数据源 campus_wall（校园墙=狐友中财圈子+中财树洞）/ huyou / shudong_ui
     PROBE_INTERVAL=20  探针轮询间隔（秒）
     AI_API_KEY=...     配置后启用真实大模型，否则使用本地规则回复
     AI_BASE_URL=...    默认 https://api.deepseek.com/v1
@@ -38,7 +38,7 @@ from service import auth, roles
 from service import ai_proxy  # noqa: E402
 from service.analysis_engine import AnalysisEngine  # noqa: E402
 from service.doctors import get_doctor, list_doctors  # noqa: E402
-from service.probe_manager import ProbeManager  # noqa: E402
+from service.probe_manager import ProbeManager, SOURCE_SCRIPTS  # noqa: E402
 from service.seed import seed_if_empty  # noqa: E402
 from service.sentiment import analyze, crisis_check  # noqa: E402
 from service.ws import FeedHub  # noqa: E402
@@ -60,7 +60,7 @@ async def lifespan(app: FastAPI):
     if inserted:
         print(f"[seed] 已写入 {inserted} 条演示帖子", flush=True)
     if os.getenv("PROBE_AUTOSTART", "1") != "0":
-        source = os.getenv("PROBE_SOURCE", "smth")
+        source = os.getenv("PROBE_SOURCE", "campus_wall")
         interval = float(os.getenv("PROBE_INTERVAL", "20"))
         await manager.start(source, interval)
     yield
@@ -129,7 +129,7 @@ class CheckIn(BaseModel):
 
 
 class ProbeIn(BaseModel):
-    source: str = "smth"
+    source: str = "campus_wall"
     interval: float = 20.0
 
 
@@ -166,8 +166,11 @@ def probe_status() -> dict:
 
 @app.post("/api/probe/start")
 async def probe_start(payload: ProbeIn) -> dict:
-    if payload.source not in {"smth", "baidu", "mock"}:
-        raise HTTPException(status_code=400, detail="source 仅支持 smth / baidu / mock")
+    if payload.source not in SOURCE_SCRIPTS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"source 仅支持 {' / '.join(sorted(SOURCE_SCRIPTS))}",
+        )
     ok = await manager.start(payload.source, max(3.0, min(payload.interval, 600.0)))
     if not ok:
         raise HTTPException(status_code=500, detail="探针启动失败")

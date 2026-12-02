@@ -1,0 +1,348 @@
+# -*- coding: utf-8 -*-
+"""中财树洞 · UI 自动化定时爬虫入口（探针协议版）。
+
+按 JSON Lines 输出事件到 stdout，供 backend/service/probe_manager.py 消费，
+与 计算机网络/probe/probe.py 的事件协议完全一致：
+
+  {"type": "post", "source": "shudong_ui", "external_id": "ui:ab12...",
+   "author": "JGXmu1ZY", "title": "...", "content": "...", "url": "",
+   "published_at": ""}
+  {"type": "status", "source": "shudong_ui", "status": "ok", "http": 200,
+   "items": 3, "new": 2, "latency_ms": 8200, "ts": "..."}
+  {"type": "error", "source": "shudong_ui", "message": "...", "retry_in": 40.0, "ts": "..."}
+
+特点：
+  - 不走接口：截屏 + 系统 OCR + 滚轮翻页，零 HTTP 请求、零登录态，无封号风险
+  - 增量抓取：已抓帖子 id 落盘记忆，重复运行只发新帖
+  - 需要微信 PC 端树洞小程序窗口保持打开（可以在网页后面）
+
+用法（一般由 ProbeManager 自动拉起，也可手动调试）：
+  python crawl_shudong_ui.py --source shudong_ui --interval 60
+  python crawl_shudong_ui.py --source shudong_ui --interval 60 --once --pages 3
+"""
+
+from __future__ import annotations
+
+import argparse
+import ctypes
+import json
+import os
+import random
+import re
+import sys
+import time
+from difflib import SequenceMatcher
+from pathlib import Path
+
+from ui_scraper import (
+    find_window,
+    make_external_id,
+    scrape_screen,
+    scroll,
+)
+from ui_refresh import _InvisibleGuard, ensure_home_latest, heal_window, refresh_latest, snap_path
+
+STATE_DIR = Path(__file__).resolve().parents[2] / "data" / "crawler_state"
+STATE_FILE = STATE_DIR / "shudong_ui_seen_ids.json"
+# 近期正文指纹（OCR 噪声模糊去重用）：同一条帖子识别文字略有差异不重复入库
+RECENT_FILE = STATE_DIR / "shudong_ui_recent_texts.json"
+
+
+def emit(event: dict) -> None:
+    print(json.dumps(event, ensure_ascii=False), flush=True)
+
+
+def log(message: str) -> None:
+    print(f"[shudong_ui] {time.strftime('%H:%M:%S')} {message}", file=sys.stderr, flush=True)
+
+
+def now_iso() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def load_seen() -> list:
+    try:
+        return json.loads(STATE_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+
+
+def save_seen(seen: list) -> None:
+    try:
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        STATE_FILE.write_text(json.dumps(seen[-2000:], ensure_ascii=False), encoding="utf-8")
+    except OSError as exc:
+        log(f"状态保存失败: {exc}")
+
+
+# ============================================================
+# OCR 噪声模糊去重：同一条帖子每次识别文字略有差异 → 不重复入库
+# ============================================================
+
+_RE_VIEWS_SUFFIX = re.compile(r"[（(]\s*\d+\s*次围观\s*[)）]")
+# 裸围观数后缀（含 OCR 变体：次闱观/次雨观/次闱呗/次闱规），去重指纹里一并剔除，
+# 否则同一帖子两轮 OCR 的「N次围观 / M次雨观」差异会漏过去重
+_RE_VIEWS_BARE = re.compile(r"\s*\d*\s*次[围闱雨][观呗规]\s*$")
+
+
+def norm_for_dup(content: str) -> str:
+    """去重指纹：去围观数后缀/空白标点，仅留汉字字母数字，取前 160 字。"""
+    s = _RE_VIEWS_SUFFIX.sub("", content or "")
+    s = _RE_VIEWS_BARE.sub("", s)
+    return re.sub(r"[^\w一-鿿]+", "", s, flags=re.U).lower()[:160]
+
+
+def load_recent() -> list:
+    try:
+        return json.loads(RECENT_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+
+
+def save_recent(recent: list) -> None:
+    try:
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        # 窗口加大：树洞列表翻页会把老帖重新带回屏幕，
+        # 记忆过短会让同一帖子在窗口滚动后以 OCR 变体重复入库
+        RECENT_FILE.write_text(json.dumps(recent[-3000:], ensure_ascii=False), encoding="utf-8")
+    except OSError as exc:
+        log(f"状态保存失败: {exc}")
+
+
+# 图片帖 OCR 乱码特征字：偏旁部首独立成字 + 生僻字。
+# 正常文字帖几乎不会出现 ≥2 个不同乱码字；图片帖（课表/成绩截图等）的
+# OCR 结果则密集出现。经验证：对 640 余条历史帖子零误伤。
+OCR_GARBAGE_CHARS = set(
+    "匚凵匕丿丶亻氵厶夂夊冼谘庶莊皓岫懊悍夻鮝粼嵝镔伽櫧巫圭忑鬲廴辶冖宀亠爫癶弋彡犭忄扌讠纟钅礻衤"
+)
+
+
+def trim_garbage(body: str):
+    """图片帖 OCR 乱码处理，返回 (处理后的正文, 是否应丢弃)。
+
+    - 无乱码 → 原样返回
+    - 乱码前有 ≥6 个汉字的干净正文 → 截断保留干净部分（真帖 + 相邻图片卡片噪声）
+    - 其余（乱码主导）→ 返回 (None, True)：丢弃且不记入 seen/recent，
+      避免每轮 OCR 变体把同一图片帖反复入库
+    """
+    hits = [i for i, ch in enumerate(body) if ch in OCR_GARBAGE_CHARS]
+    if not hits:
+        return body, False
+    prefix = body[: hits[0]]
+    if len(re.findall(r"[一-鿿]", prefix)) >= 6:
+        return prefix.strip(" ·|>凸@．,，。、"), False
+    return None, True
+
+
+def is_near_dup(recent: list, author: str, content: str) -> bool:
+    """与近期帖比对：正文高度相似（或互含）→ 判为 OCR 噪声重复。
+
+    同作者相似度 ≥0.8 即判重；作者代号被 OCR 读歪时放宽为任意作者 ≥0.9。
+    """
+    key = norm_for_dup(content)
+    if len(key) < 4:
+        return False
+    for entry in recent:
+        if not entry:
+            continue
+        text = entry[1] or ""
+        if not text:
+            continue
+        same_author = entry[0] == author
+        short, long_ = (text, key) if len(text) <= len(key) else (key, text)
+        if same_author and len(short) >= 10 and short in long_:
+            return True  # 截断/多识别出的子串
+        if abs(len(text) - len(key)) > max(8, int(0.35 * max(len(text), len(key)))):
+            continue
+        ratio = SequenceMatcher(None, text, key).ratio()
+        if ratio >= (0.8 if same_author else 0.9):
+            return True
+    return False
+
+
+def _round_sleep(started: float, interval: float) -> float:
+    """按轮询间隔对齐节拍：扣除本轮已耗时，确保「拉新+抓取」每隔 interval 秒执行一次。
+
+    本轮耗时超过 interval 时只留 1 秒空隙，避免空转占满 CPU。
+    """
+    remaining = interval - (time.time() - started)
+    return max(1.0, remaining)
+
+
+# 用户空闲多久（秒）才允许做「切新回→最新」真实点击拉新。
+# 用户正在操作鼠标时只做纯截屏抓取（不碰鼠标、不改窗口样式），
+# 避免抢鼠标、避免守卫样式与用户点击互相干扰。
+IDLE_REFRESH_MIN = 15.0
+
+
+def idle_seconds() -> float:
+    """距用户最后一次键鼠输入的时间（秒）。检测失败按空闲处理。"""
+    class LASTINPUTINFO(ctypes.Structure):
+        _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
+
+    info = LASTINPUTINFO()
+    info.cbSize = ctypes.sizeof(LASTINPUTINFO)
+    if ctypes.windll.user32.GetLastInputInfo(ctypes.byref(info)):
+        return (ctypes.windll.kernel32.GetTickCount() - info.dwTime) / 1000.0
+    return 999.0
+
+
+def _scrape_round(hwnd: int, tmp_shot: str, args: argparse.Namespace, seen: set, recent: list):
+    """滚动 + 截屏解析一轮，返回 (识别条数, 新帖列表)。"""
+    # 尝试回列表顶部（本窗口滚动通道可能失效，尽力而为）
+    scroll(hwnd, 120, 2)
+    time.sleep(0.5)
+
+    fetched = 0
+    fresh_items: list = []
+    prev_first = None
+    for page in range(1, args.pages + 1):
+        parsed, mode = scrape_screen(hwnd, tmp_shot, background=not args.foreground)
+        # 滚动失效自检：翻页后首帖与上一页相同 = 没滚动，提前结束
+        first = parsed[0]["content"][:60] if parsed else None
+        if page > 1 and first and first == prev_first:
+            log(f"第 {page} 屏与上一屏相同（滚动无效），停止翻页")
+            break
+        prev_first = first
+        fetched += len(parsed)
+        for item in parsed:
+            body, drop = trim_garbage(item["content"])
+            if drop or not body or len(body) < 2:
+                continue  # 图片帖 OCR 乱码：不记 seen，下轮重试（变体不再重复入库）
+            external_id = make_external_id(item["author"], body)
+            if external_id in seen:
+                continue
+            seen.add(external_id)
+            if is_near_dup(recent, item["author"], body):
+                continue  # OCR 噪声重复：同一帖子识别文字略有差异
+            recent.append([item["author"], norm_for_dup(body)])
+            fresh_items.append({
+                "external_id": external_id,
+                "author": f"某同学{item['author']}",
+                "title": body[:32] + ("…" if len(body) > 32 else ""),
+                "content": body + (f"（{item['views']}次围观）" if item["views"] else ""),
+                "url": "",
+                "published_at": item.get("published_at") or "",
+            })
+        log(f"第 {page} 屏 [{mode}]：识别 {len(parsed)} 条，新 {len(fresh_items)} 条")
+        if page < args.pages:
+            scroll(hwnd, -120, random.randint(3, 5))
+            time.sleep(random.uniform(2.0, 3.5))
+    return fetched, fresh_items
+
+
+def run(args: argparse.Namespace) -> None:
+    seen = set(load_seen())
+    recent = load_recent()
+    failures = 0
+    tmp_shot = snap_path("probe_shot")
+    healed = False
+    if args.refresh:
+        log(f"轮询间隔 {args.interval}s：每轮先拉新（新回→最新），再抓 {args.pages} 屏")
+    else:
+        log(f"轮询间隔 {args.interval}s：拉新已关闭，每轮只抓 {args.pages} 屏（按当前列表内容）")
+
+    while True:
+        started = time.time()
+        try:
+            found = find_window()
+            if not found:
+                raise RuntimeError(
+                    "未找到树洞小程序窗口。请在微信 PC 端打开中财树洞小程序"
+                    "（窗口标题含'树洞'或'云上校友圈'），窗口保持打开即可。"
+                )
+            hwnd, title = found
+            if not healed:
+                # 启动自愈：上次被强杀残留的透明/穿透/不激活样式先清掉，
+                # 否则用户点不进小程序窗口
+                try:
+                    heal_window(hwnd)
+                    healed = True
+                except Exception as exc:  # noqa: BLE001 - 自愈失败不阻塞抓取
+                    log(f"窗口样式自愈失败: {exc}")
+
+            fetched = 0
+            fresh_items = []
+            if args.refresh and idle_seconds() >= IDLE_REFRESH_MIN:
+                # 拉新模式：整个回合（拉新点击 + 滚动 + 截屏解析）都必须在透明置顶守卫内——
+                # 窗口被遮挡时 Chromium 停止绘制，压底后再截屏只会拿到冻结旧帧。
+                with _InvisibleGuard(hwnd):
+                    # 列表只在页面 onShow 时拉新，后台久放会冻结；
+                    # 「切新回→切最新」等效退出重进，触发数据重取。
+                    if refresh_latest(hwnd, log=log):
+                        log("已触发列表拉新（新回→最新）")
+                    else:
+                        log("拉新失败，仍按当前列表抓取")
+                        if not ensure_home_latest(hwnd):
+                            log("未在「最新」主页，跳过本轮抓取")
+                            fetched = -1
+
+                    if fetched != -1:
+                        fetched, fresh_items = _scrape_round(hwnd, tmp_shot, args, seen, recent)
+            else:
+                # 用户正在操作鼠标，或拉新关闭：本轮不点击、不碰窗口样式，
+                # 纯后台截屏抓取当前列表内容（不抢鼠标、不干扰用户操作）。
+                if args.refresh:
+                    log(f"用户空闲 {idle_seconds():.0f}s < {IDLE_REFRESH_MIN:.0f}s，本轮跳过拉新点击，仅抓当前列表")
+                fetched, fresh_items = _scrape_round(hwnd, tmp_shot, args, seen, recent)
+
+            if fetched == -1:
+                if args.once:
+                    break
+                time.sleep(_round_sleep(started, args.interval))
+                continue
+
+            try:
+                os.remove(tmp_shot)
+            except OSError:
+                pass
+
+            latency_ms = int((time.time() - started) * 1000)
+            for item in fresh_items:
+                emit({"type": "post", "source": args.source, **item})
+            emit({
+                "type": "status", "source": args.source, "status": "ok", "http": 200,
+                "items": fetched, "new": len(fresh_items),
+                "latency_ms": latency_ms, "ts": now_iso(),
+            })
+            failures = 0
+            save_seen(list(seen))
+            save_recent(recent)
+        except Exception as exc:  # noqa: BLE001 - 探针需要兜住所有异常
+            failures += 1
+            delay = min(args.interval * (2 ** failures), 300)
+            emit({
+                "type": "error", "source": args.source,
+                "message": f"{type(exc).__name__}: {exc}",
+                "retry_in": round(delay + random.uniform(0, 1), 1),
+                "ts": now_iso(),
+            })
+            log(f"抓取失败: {exc}")
+            if args.once:
+                break
+            time.sleep(delay + random.uniform(0, 1))
+            continue
+
+        if args.once:
+            break
+        time.sleep(_round_sleep(started, args.interval))
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="中财树洞 UI 自动化定时爬虫（探针协议）")
+    parser.add_argument("--source", default="shudong_ui", help="事件来源标识（探针协议字段）")
+    parser.add_argument("--interval", type=float, default=60,
+                        help="轮询间隔（秒），跟随界面「轮询间隔（秒）」")
+    parser.add_argument("--refresh", action="store_true",
+                        help="开启「切新回→最新」拉新（模拟点击 tab 触发列表重取）；"
+                             "默认关闭，按当前列表内容抓取")
+    parser.add_argument("--once", action="store_true", help="只抓取一次后退出")
+    parser.add_argument("--pages", type=int, default=1, help="每轮抓取屏数（滚动翻页）")
+    parser.add_argument("--foreground", action="store_true",
+                        help="调试用：后台截屏失败时允许前台全屏回退（会抢焦点）；默认纯后台不抢焦点")
+    args = parser.parse_args()
+    run(args)
+
+
+if __name__ == "__main__":
+    main()

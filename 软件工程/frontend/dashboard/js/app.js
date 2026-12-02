@@ -33,7 +33,7 @@
     low: { label: '低风险', cls: 'bg-gray-100 text-gray-600 dark:bg-white/10 dark:text-gray-300', color: '#98a2b3' }
   };
 
-  const SOURCE = { smth: '水木社区', baidu: '百度热搜', mock: '模拟数据', seed: '演示数据' };
+  const SOURCE = { campus_wall: '校园墙', huyou: '中财论坛', shudong_ui: '中财树洞', seed: '演示数据' };
 
   function icon(name, cls) {
     return '<svg class="' + (cls || 'h-5 w-5') + '" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7">' + (ICONS[name] || '') + '</svg>';

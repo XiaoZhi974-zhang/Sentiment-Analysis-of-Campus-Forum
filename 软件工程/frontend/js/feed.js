@@ -13,10 +13,25 @@
     visible: 30
   };
 
+  // 「校园墙」是合并源：历史数据里的 huyou / shudong_ui 也归入校园墙
+  const SOURCE_GROUP = { campus_wall: ['campus_wall', 'huyou', 'shudong_ui'] };
+
   function matches(post) {
     if (state.sentiment !== 'all' && post.sentiment !== state.sentiment) return false;
     if (state.risk !== 'all' && post.risk_level !== state.risk) return false;
-    if (state.source !== 'all' && post.source !== state.source) return false;
+    if (state.source !== 'all') {
+      const xid = post.external_id || '';
+      if (state.source === 'forum') {
+        // 中财论坛：huyou 前缀 id（历史数据 source=huyou 也归入）
+        if (xid.indexOf('huyou:') !== 0 && post.source !== 'huyou') return false;
+      } else if (state.source === 'shudong') {
+        // 中财树洞：ui 前缀 id（历史数据 source=shudong_ui 也归入）
+        if (xid.indexOf('ui:') !== 0 && post.source !== 'shudong_ui') return false;
+      } else {
+        const accepted = SOURCE_GROUP[state.source] || [state.source];
+        if (accepted.indexOf(post.source) === -1) return false;
+      }
+    }
     if (state.search) {
       const haystack = ((post.title || '') + ' ' + (post.content || '') + ' ' + (post.author || '')).toLowerCase();
       if (haystack.indexOf(state.search.toLowerCase()) === -1) return false;
@@ -26,6 +41,14 @@
 
   function filtered() {
     return state.all.filter(matches);
+  }
+
+  // 帖子来源标签：狐友（中财论坛）用 external_id 前缀区分，树洞用 ui: 前缀
+  function srcLabel(post) {
+    const xid = post.external_id || '';
+    if (xid.indexOf('huyou:') === 0) return '中财论坛';
+    if (xid.indexOf('ui:') === 0) return '中财树洞';
+    return CM.sourceLabel(post.source);
   }
 
   function card(post) {
@@ -45,7 +68,7 @@
       '<span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand-50 text-sm font-semibold text-brand-500 dark:bg-brand-500/15 dark:text-brand-400">' + CM.escapeHtml(initial) + '</span>' +
       '<div class="min-w-0">' +
       '<p class="truncate text-sm font-medium text-gray-900 dark:text-white">' + CM.escapeHtml(post.author || '匿名') + '</p>' +
-      '<p class="text-xs text-gray-500 dark:text-gray-400">' + CM.postTime(post) + ' · ' + CM.escapeHtml(CM.sourceLabel(post.source)) + '</p>' +
+      '<p class="text-xs text-gray-500 dark:text-gray-400">' + CM.postTime(post) + ' · ' + CM.escapeHtml(srcLabel(post)) + '</p>' +
       '</div></div>' +
       '<div class="flex flex-wrap items-center gap-1.5">' +
       '<span class="rounded-full px-2 py-0.5 text-[11px] font-medium ' + sm.cls + '">' + sm.label + '</span>' +
@@ -74,10 +97,21 @@
     $('load-more').classList.toggle('hidden', items.length <= state.visible);
   }
 
+  // 展示前按 external_id 去重（同一帖子因 OCR 变体可能重复入库，只显示最新一条）
+  function dedupePosts(items) {
+    const seen = {};
+    return items.filter(function (p) {
+      const key = p.external_id || (p.title || '') + '|' + (p.author || '');
+      if (seen[key]) return false;
+      seen[key] = true;
+      return true;
+    });
+  }
+
   async function load() {
     try {
       const data = await CM.api('/api/posts?limit=200');
-      state.all = data.items;
+      state.all = dedupePosts(data.items);
       render();
     } catch (err) {
       $('feed-list').innerHTML = '<div class="rounded-2xl border border-danger-200 bg-danger-50 py-10 text-center text-sm text-danger-600 dark:border-danger-500/30 dark:bg-danger-500/10 dark:text-danger-500">加载失败，请确认后端已启动：' + CM.escapeHtml(err.message) + '</div>';

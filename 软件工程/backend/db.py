@@ -6,6 +6,8 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import threading
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -13,6 +15,11 @@ DB_PATH = Path(
     os.getenv("CM_DB_PATH") or (Path(__file__).resolve().parent / "data" / "app.db")
 )
 DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+
+# 进程内写锁：多线程（探针突发入库 / API 写操作）并发写 SQLite 时，
+# 逐条建连并切 WAL 模式会偶发 "attempt to write a readonly database"，
+# 用锁串行化写入即可根治；写操作另带一次自动重试兜底。
+_write_lock = threading.Lock()
 
 
 def now_iso() -> str:
@@ -22,8 +29,24 @@ def now_iso() -> str:
 def get_conn() -> sqlite3.Connection:
     conn = sqlite3.connect(DB_PATH, timeout=10)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout=10000")
     conn.execute("PRAGMA journal_mode=WAL")
     return conn
+
+
+def _with_write_retry(fn):
+    """写操作装饰器：串行化 + 偶发 readonly/locked 自动重试。"""
+    def wrapper(*args, **kwargs):
+        with _write_lock:
+            last: Exception | None = None
+            for attempt in range(3):
+                try:
+                    return fn(*args, **kwargs)
+                except sqlite3.OperationalError as exc:  # WAL 瞬时竞争
+                    last = exc
+                    time.sleep(0.15 * (attempt + 1))
+            raise last  # type: ignore[misc]
+    return wrapper
 
 
 def init_db() -> None:
@@ -92,6 +115,7 @@ def _row_to_post(row: sqlite3.Row) -> dict:
     return post
 
 
+@_with_write_retry
 def insert_post(post: dict) -> dict | None:
     """插入帖子，重复（source + external_id）时返回 None。"""
     payload = {
@@ -165,6 +189,7 @@ def get_post(post_id: int) -> dict | None:
     return _row_to_post(row) if row else None
 
 
+@_with_write_retry
 def set_risk_status(post_id: int, risk_level: str) -> bool:
     if risk_level not in {"low", "medium", "high"}:
         return False
@@ -236,6 +261,7 @@ def stats_sentiment(hours: int = 12) -> dict:
     }
 
 
+@_with_write_retry
 def insert_appointment(item: dict) -> dict:
     payload = {
         "doctor_id": item["doctor_id"],
@@ -318,6 +344,7 @@ def _report_summary(row: sqlite3.Row) -> dict:
     return item
 
 
+@_with_write_retry
 def insert_analysis_report(window_hours: int, title: str) -> dict:
     timestamp = now_iso()
     conn = get_conn()
@@ -339,6 +366,7 @@ def insert_analysis_report(window_hours: int, title: str) -> dict:
     return _report_summary(row)
 
 
+@_with_write_retry
 def update_analysis_report(report_id: int, **fields) -> bool:
     allowed = {"title", "status", "phase", "progress", "mode", "degraded", "ir_json", "error"}
     updates = {key: value for key, value in fields.items() if key in allowed}
@@ -399,6 +427,7 @@ def list_analysis_reports(limit: int = 20) -> list[dict]:
     return [_report_summary(row) for row in rows]
 
 
+@_with_write_retry
 def mark_interrupted_analysis_reports() -> int:
     conn = get_conn()
     try:
