@@ -28,9 +28,9 @@ os.environ.pop("AI_API_KEY", None)
 import db  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from main import app  # noqa: E402
-from services import auth, analysis_agents, analysis_data, analysis_engine, llm_json
+from service import auth, analysis_agents, analysis_data, analysis_engine, llm_json
 auth.DB = Path(TMP_DIR) / "accounts.sqlite3"  # noqa: E402
-from services.analysis_ir import validate_ir  # noqa: E402
+from service.analysis_ir import validate_ir  # noqa: E402
 
 
 def _seed_posts(count: int = 12) -> None:
