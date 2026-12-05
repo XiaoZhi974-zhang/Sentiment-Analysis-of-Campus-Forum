@@ -161,6 +161,9 @@
     const rm = CM.riskMeta(post.risk_level);
     const initial = (post.author || '匿').slice(0, 1);
     const srcLabel = postSourceLabel(post);
+    const link = post.url
+      ? '<a href="' + CM.escapeHtml(post.url) + '" target="_blank" rel="noopener noreferrer" class="font-medium text-brand-500 hover:text-brand-600">查看原文</a>'
+      : '';
     return (
       '<div class="post-enter flex gap-3 py-4">' +
       '<span class="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-50 text-sm font-semibold text-brand-500 dark:bg-brand-500/15 dark:text-brand-400">' + CM.escapeHtml(initial) + '</span>' +
@@ -174,6 +177,7 @@
       '</div>' +
       '<p class="mt-1.5 truncate text-sm font-medium text-gray-800 dark:text-gray-100">' + CM.escapeHtml(post.title) + '</p>' +
       '<p class="mt-1 line-clamp-2 text-xs leading-relaxed text-gray-500 dark:text-gray-400">' + CM.escapeHtml(post.content) + '</p>' +
+      (link ? '<p class="mt-1">' + link + '</p>' : '') +
       '</div></div>'
     );
   }
