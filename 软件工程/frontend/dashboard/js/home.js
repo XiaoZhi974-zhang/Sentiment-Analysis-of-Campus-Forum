@@ -171,7 +171,7 @@
       ? '<button type="button" class="font-medium text-brand-500 hover:text-brand-600" data-card-id="' + post.id + '">查看原帖</button>'
       : '';
     return (
-      '<div class="post-enter flex gap-3 py-4"' + (xid.indexOf('ui:') === 0 && post.has_card ? ' data-card-post="' + post.id + '" style="cursor:pointer"' : '') + '>' +
+      '<div class="post-enter flex gap-3 py-4" data-click-post="' + post.id + '" style="cursor:pointer">' +
       '<span class="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-50 text-sm font-semibold text-brand-500 dark:bg-brand-500/15 dark:text-brand-400">' + CM.escapeHtml(initial) + '</span>' +
       '<div class="min-w-0 flex-1">' +
       '<div class="flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400">' +
@@ -306,14 +306,26 @@
     }
   });
 
-  // 最新帖子「查看原帖」：点按钮或整行，弹出树洞原帖截图
+  // 最新帖子：点整行 → 狐友帖开原帖链接、树洞帖弹原帖截图（无截图则提示）
   $('recent-posts').addEventListener('click', function (event) {
     const btn = event.target.closest('[data-card-id]');
-    const row = event.target.closest('[data-card-post]');
-    const postId = (btn && btn.dataset.cardId) || (row && row.dataset.cardPost);
-    if (!postId) return;
-    recentCache.forEach(function (p) {
-      if (String(p.id) === String(postId)) CM.openCard(p);
+    if (btn) {
+      recentCache.forEach(function (p) {
+        if (String(p.id) === String(btn.dataset.cardId)) CM.openCard(p);
+      });
+      return;
+    }
+    const row = event.target.closest('[data-click-post]');
+    if (!row || event.target.closest('a')) return;
+    const postId = row.dataset.clickPost;
+    recentCache.forEach(function (post) {
+      if (String(post.id) !== String(postId)) return;
+      if (post.url) {
+        window.open(post.url, '_blank', 'noopener');
+      } else if ((post.external_id || '').indexOf('ui:') === 0) {
+        if (post.has_card) CM.openCard(post);
+        else CM.toast('该帖子暂无原帖截图（仅当前树洞列表可见的帖子有）');
+      }
     });
   });
 
