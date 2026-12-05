@@ -35,17 +35,30 @@ from difflib import SequenceMatcher
 from pathlib import Path
 
 from ui_scraper import (
+    _head_at_line,
+    capture,
     find_window,
     make_external_id,
-    scrape_screen,
+    ocr_lines,
+    parse_posts,
     scroll,
 )
 from ui_refresh import _InvisibleGuard, ensure_home_latest, heal_window, refresh_latest, snap_path
+
+from PIL import Image
 
 STATE_DIR = Path(__file__).resolve().parents[2] / "data" / "crawler_state"
 STATE_FILE = STATE_DIR / "shudong_ui_seen_ids.json"
 # 近期正文指纹（OCR 噪声模糊去重用）：同一条帖子识别文字略有差异不重复入库
 RECENT_FILE = STATE_DIR / "shudong_ui_recent_texts.json"
+# 帖子卡片截图目录：界面「查看原帖」弹窗展示（和树洞里看到的一模一样）
+CARD_DIR = Path(__file__).resolve().parents[2] / "data" / "card_shots"
+
+
+def card_filename(external_id: str) -> str:
+    """external_id → 卡片文件名。Windows 文件名不允许冒号（会被当成 NTFS
+    备用数据流，静默写坏），统一把 ui: 前缀的冒号换成下划线。"""
+    return (external_id or "").replace(":", "_") + ".png"
 
 
 def emit(event: dict) -> None:
@@ -187,6 +200,51 @@ def idle_seconds() -> float:
     return 999.0
 
 
+def _save_card_shots(shot_path: str, parsed_items: list, lines: list) -> None:
+    """把当前屏帖子卡片从截图裁剪保存，供界面「查看原帖」弹窗展示。
+
+    parsed_items: [(item, external_id, dropped)]，与 parse_posts 输出顺序一致。
+    卡片区域按「帖子头行（作者行）」的 OCR 坐标切分：首帖可能无头（顶部
+    截断），此时首帖区域为 [0, 第一个头行)；其余帖子按头行顺序一一对应。
+    """
+    non_dropped = [(item, eid) for item, eid, dropped in parsed_items if not dropped]
+    if not non_dropped:
+        return
+    try:
+        im = Image.open(shot_path)
+    except OSError:
+        return
+    height = im.height
+    head_idx = [i for i, ln in enumerate(lines) if _head_at_line(ln["text"])]
+    pre_head = len(non_dropped) > len(head_idx)
+    regions: list = []  # (external_id, 头行在 lines 中的序号；首帖无头用 None)
+    if pre_head:
+        regions.append((non_dropped[0][1], None))
+    start = 1 if pre_head else 0
+    for k in range(start, len(non_dropped)):
+        hi = k - start
+        if hi >= len(head_idx):
+            break
+        regions.append((non_dropped[k][1], head_idx[hi]))
+    try:
+        CARD_DIR.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return
+    for n, (eid, hpos) in enumerate(regions):
+        top = max(0, int(lines[hpos]["y0"] - 6)) if hpos is not None else 0
+        if n + 1 < len(regions):
+            nxt = regions[n + 1][1]
+            bottom = int(lines[nxt]["y0"] - 4) if nxt is not None else height
+        else:
+            bottom = height
+        bottom = min(height, max(top + 12, bottom))
+        try:
+            crop = im.crop((0, top, im.width, bottom))
+            crop.save(CARD_DIR / card_filename(eid))
+        except OSError as exc:
+            log(f"卡片截图保存失败 {eid}: {exc}")
+
+
 def _scrape_round(hwnd: int, tmp_shot: str, args: argparse.Namespace, seen: set, recent: list):
     """滚动 + 截屏解析一轮，返回 (识别条数, 新帖列表)。"""
     # 尝试回列表顶部（本窗口滚动通道可能失效，尽力而为）
@@ -197,7 +255,10 @@ def _scrape_round(hwnd: int, tmp_shot: str, args: argparse.Namespace, seen: set,
     fresh_items: list = []
     prev_first = None
     for page in range(1, args.pages + 1):
-        parsed, mode = scrape_screen(hwnd, tmp_shot, background=not args.foreground)
+        mode = capture(hwnd, tmp_shot, background=not args.foreground)
+        lines = ocr_lines(tmp_shot)
+        text = "\n".join(ln["text"] for ln in lines)
+        parsed = parse_posts(text)
         # 滚动失效自检：翻页后首帖与上一页相同 = 没滚动，提前结束
         first = parsed[0]["content"][:60] if parsed else None
         if page > 1 and first and first == prev_first:
@@ -205,14 +266,26 @@ def _scrape_round(hwnd: int, tmp_shot: str, args: argparse.Namespace, seen: set,
             break
         prev_first = first
         fetched += len(parsed)
+
+        # 先算好每条的去重 id（乱码丢弃的不参与卡片保存）
+        parsed_items = []
         for item in parsed:
             body, drop = trim_garbage(item["content"])
             if drop or not body or len(body) < 2:
+                parsed_items.append((item, "", True))
+                continue
+            parsed_items.append((item, make_external_id(item["author"], body), False))
+
+        # 卡片截图：所有可见帖都存图（老帖也能看图），按解析顺序对应头行
+        _save_card_shots(tmp_shot, parsed_items, lines)
+
+        for item, external_id, dropped in parsed_items:
+            if dropped:
                 continue  # 图片帖 OCR 乱码：不记 seen，下轮重试（变体不再重复入库）
-            external_id = make_external_id(item["author"], body)
             if external_id in seen:
                 continue
             seen.add(external_id)
+            body = item["content"]
             if is_near_dup(recent, item["author"], body):
                 continue  # OCR 噪声重复：同一帖子识别文字略有差异
             recent.append([item["author"], norm_for_dup(body)])

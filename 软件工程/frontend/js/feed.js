@@ -61,8 +61,13 @@
     const link = post.url
       ? '<a href="' + CM.escapeHtml(post.url) + '" target="_blank" rel="noopener noreferrer" class="font-medium text-brand-500 hover:text-brand-600">查看原文</a>'
       : '';
+    // 树洞帖：有卡片截图时提供「查看原帖」弹窗（和树洞里看到的一致）
+    const xid = post.external_id || '';
+    const cardBtn = (xid.indexOf('ui:') === 0 && post.has_card)
+      ? '<button type="button" class="font-medium text-brand-500 hover:text-brand-600" data-card-id="' + post.id + '">查看原帖</button>'
+      : '';
     return (
-      '<article class="post-enter rounded-2xl border border-gray-200 bg-white p-5 shadow-card dark:border-gray-800 dark:bg-boxdark">' +
+      '<article class="post-enter rounded-2xl border border-gray-200 bg-white p-5 shadow-card dark:border-gray-800 dark:bg-boxdark"' + (xid.indexOf('ui:') === 0 && post.has_card ? ' data-card-post="' + post.id + '" style="cursor:pointer"' : '') + '>' +
       '<div class="flex flex-wrap items-start justify-between gap-3">' +
       '<div class="flex min-w-0 items-center gap-3">' +
       '<span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand-50 text-sm font-semibold text-brand-500 dark:bg-brand-500/15 dark:text-brand-400">' + CM.escapeHtml(initial) + '</span>' +
@@ -79,7 +84,7 @@
       (keywords ? '<div class="mt-3 flex flex-wrap items-center gap-1.5">' + keywords + '</div>' : '') +
       '<div class="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-gray-100 pt-3 text-xs dark:border-gray-800">' +
       '<span class="text-gray-400 dark:text-gray-500">分析依据：' + CM.escapeHtml(post.reason || '—') + '</span>' +
-      '<div class="flex items-center gap-3">' + link + '</div>' +
+      '<div class="flex items-center gap-3">' + cardBtn + link + '</div>' +
       '</div></article>'
     );
   }
@@ -119,6 +124,16 @@
   }
 
   function bindFilters() {
+    // 树洞帖「查看原帖」：点按钮或整张卡片，弹出原帖截图（和树洞里看到的一致）
+    $('feed-list').addEventListener('click', function (event) {
+      const btn = event.target.closest('[data-card-id]');
+      const art = event.target.closest('article[data-card-post]');
+      const postId = (btn && btn.dataset.cardId) || (art && art.dataset.cardPost);
+      if (!postId) return;
+      const post = state.all.find(function (p) { return String(p.id) === String(postId); });
+      if (post) CM.openCard(post);
+    });
+
     $('sentiment-tabs').addEventListener('click', function (event) {
       const button = event.target.closest('[data-sent]');
       if (!button) return;

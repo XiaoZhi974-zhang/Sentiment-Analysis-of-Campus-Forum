@@ -3,6 +3,7 @@
 
   const CM = window.CampusMind;
   const state = { stats: null, trend: null, risk: null, timer: null };
+  let recentCache = []; // 最新帖子缓存（「查看原帖」弹窗点击时查找帖子）
   const $ = function (id) { return document.getElementById(id); };
 
   function textColors() {
@@ -164,8 +165,13 @@
     const link = post.url
       ? '<a href="' + CM.escapeHtml(post.url) + '" target="_blank" rel="noopener noreferrer" class="font-medium text-brand-500 hover:text-brand-600">查看原文</a>'
       : '';
+    // 树洞帖：有卡片截图时提供「查看原帖」弹窗（和树洞里看到的一致）
+    const xid = post.external_id || '';
+    const cardBtn = (xid.indexOf('ui:') === 0 && post.has_card)
+      ? '<button type="button" class="font-medium text-brand-500 hover:text-brand-600" data-card-id="' + post.id + '">查看原帖</button>'
+      : '';
     return (
-      '<div class="post-enter flex gap-3 py-4">' +
+      '<div class="post-enter flex gap-3 py-4"' + (xid.indexOf('ui:') === 0 && post.has_card ? ' data-card-post="' + post.id + '" style="cursor:pointer"' : '') + '>' +
       '<span class="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-50 text-sm font-semibold text-brand-500 dark:bg-brand-500/15 dark:text-brand-400">' + CM.escapeHtml(initial) + '</span>' +
       '<div class="min-w-0 flex-1">' +
       '<div class="flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400">' +
@@ -177,7 +183,7 @@
       '</div>' +
       '<p class="mt-1.5 truncate text-sm font-medium text-gray-800 dark:text-gray-100">' + CM.escapeHtml(post.title) + '</p>' +
       '<p class="mt-1 line-clamp-2 text-xs leading-relaxed text-gray-500 dark:text-gray-400">' + CM.escapeHtml(post.content) + '</p>' +
-      (link ? '<p class="mt-1">' + link + '</p>' : '') +
+      (cardBtn || link ? '<p class="mt-1 flex items-center gap-3">' + cardBtn + link + '</p>' : '') +
       '</div></div>'
     );
   }
@@ -203,6 +209,7 @@
       picks.sort(function (a, b) {
         return String(b.created_at || '').localeCompare(String(a.created_at || ''));
       });
+      recentCache = picks;
       box.innerHTML = picks.map(postRow).join('');
     } catch (err) {
       $('recent-posts').innerHTML = '<p class="py-10 text-center text-sm text-gray-400">加载失败，请确认后端已启动</p>';
@@ -297,6 +304,17 @@
       const live = $('probe-live');
       if (live) live.textContent = '最近事件：抓取异常，' + (message.message || '自动重试中');
     }
+  });
+
+  // 最新帖子「查看原帖」：点按钮或整行，弹出树洞原帖截图
+  $('recent-posts').addEventListener('click', function (event) {
+    const btn = event.target.closest('[data-card-id]');
+    const row = event.target.closest('[data-card-post]');
+    const postId = (btn && btn.dataset.cardId) || (row && row.dataset.cardPost);
+    if (!postId) return;
+    recentCache.forEach(function (p) {
+      if (String(p.id) === String(postId)) CM.openCard(p);
+    });
   });
 
   bindProbe();

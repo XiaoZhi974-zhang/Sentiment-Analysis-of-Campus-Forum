@@ -340,6 +340,13 @@ class ProbeManager:
                 )
                 return
             if record:
+                # 树洞帖卡片截图在爬虫发帖事件前已保存，实时推送直接带上
+                # has_card，前端插入新卡片时「查看原帖」按钮即可用
+                xid = record.get("external_id") or ""
+                if xid.startswith("ui:"):
+                    # 冒号在 Windows 文件名非法，统一换下划线（与爬虫保存一致）
+                    card_file = BACKEND_DIR / "data" / "card_shots" / f"{xid.replace(':', '_')}.png"
+                    record["has_card"] = card_file.is_file()
                 await self._broadcast({"type": "post", "post": record})
         elif etype == "status":
             self._last_status = event

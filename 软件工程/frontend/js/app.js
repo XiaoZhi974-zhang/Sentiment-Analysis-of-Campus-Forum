@@ -300,6 +300,33 @@
     }
   }
 
+  // ---------- 树洞原帖卡片弹窗 ----------
+  function openCard(post) {
+    if (!post || !post.id) return;
+    const overlay = document.createElement('div');
+    overlay.className = 'fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-6';
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-label', '树洞原帖截图');
+    overlay.innerHTML =
+      '<div class="relative max-h-[90vh] w-[540px] max-w-full overflow-auto rounded-2xl bg-white shadow-2xl dark:bg-boxdark">' +
+      '<img src="/api/posts/' + post.id + '/card" alt="树洞原帖截图" class="block w-full">' +
+      '<button type="button" class="absolute right-3 top-3 flex h-8 w-8 items-center justify-center rounded-full bg-black/50 text-base text-white hover:bg-black/70" aria-label="关闭">✕</button>' +
+      '</div>';
+    function close() {
+      overlay.remove();
+      document.removeEventListener('keydown', onEsc);
+    }
+    function onEsc(e) {
+      if (e.key === 'Escape') close();
+    }
+    overlay.addEventListener('click', function (e) {
+      if (e.target === overlay) close();
+    });
+    overlay.querySelector('button').addEventListener('click', close);
+    document.addEventListener('keydown', onEsc);
+    document.body.appendChild(overlay);
+  }
+
   // ---------- 页面壳 ----------
   function buildShell() {
     const page = document.body.dataset.page || 'home';
@@ -418,6 +445,7 @@
       feed.handlers.add(handler);
       return function () { feed.handlers.delete(handler); };
     },
-    isLive: function () { return feed.connected; }
+    isLive: function () { return feed.connected; },
+    openCard: openCard
   };
 })();
