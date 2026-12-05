@@ -67,7 +67,7 @@
       ? '<button type="button" class="font-medium text-brand-500 hover:text-brand-600" data-card-id="' + post.id + '">查看原帖</button>'
       : '';
     return (
-      '<article class="post-enter rounded-2xl border border-gray-200 bg-white p-5 shadow-card dark:border-gray-800 dark:bg-boxdark"' + (xid.indexOf('ui:') === 0 && post.has_card ? ' data-card-post="' + post.id + '" style="cursor:pointer"' : '') + '>' +
+      '<article class="post-enter rounded-2xl border border-gray-200 bg-white p-5 shadow-card dark:border-gray-800 dark:bg-boxdark" data-click-post="' + post.id + '" style="cursor:pointer">' +
       '<div class="flex flex-wrap items-start justify-between gap-3">' +
       '<div class="flex min-w-0 items-center gap-3">' +
       '<span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand-50 text-sm font-semibold text-brand-500 dark:bg-brand-500/15 dark:text-brand-400">' + CM.escapeHtml(initial) + '</span>' +
@@ -124,14 +124,27 @@
   }
 
   function bindFilters() {
-    // 树洞帖「查看原帖」：点按钮或整张卡片，弹出原帖截图（和树洞里看到的一致）
+    // 点帖子卡片：狐友帖 → 新标签页打开原帖；树洞帖 → 弹原帖截图
+    // （无截图的提示说明）；点「查看原帖」按钮直接弹窗。
     $('feed-list').addEventListener('click', function (event) {
       const btn = event.target.closest('[data-card-id]');
-      const art = event.target.closest('article[data-card-post]');
-      const postId = (btn && btn.dataset.cardId) || (art && art.dataset.cardPost);
-      if (!postId) return;
-      const post = state.all.find(function (p) { return String(p.id) === String(postId); });
-      if (post) CM.openCard(post);
+      if (btn) {
+        const p = state.all.find(function (x) { return String(x.id) === String(btn.dataset.cardId); });
+        if (p) CM.openCard(p);
+        return;
+      }
+      const art = event.target.closest('article[data-click-post]');
+      if (!art || event.target.closest('a')) return;
+      const post = state.all.find(function (p) { return String(p.id) === String(art.dataset.clickPost); });
+      if (!post) return;
+      if (post.url) {
+        window.open(post.url, '_blank', 'noopener');
+        return;
+      }
+      if ((post.external_id || '').indexOf('ui:') === 0) {
+        if (post.has_card) CM.openCard(post);
+        else CM.toast('该帖子暂无原帖截图（仅当前树洞列表可见的帖子有）');
+      }
     });
 
     $('sentiment-tabs').addEventListener('click', function (event) {
