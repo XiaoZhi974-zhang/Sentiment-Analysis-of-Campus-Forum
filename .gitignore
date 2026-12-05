@@ -18,6 +18,10 @@ env/
 *.sqlite
 *.sqlite3
 **/.probe_state.json
+# 爬虫运行时数据（去重状态、帖子卡片截图）
+**/crawler_state/
+**/card_shots/
+软件工程/backend/data/
 
 # 编辑器与系统文件
 .vscode/

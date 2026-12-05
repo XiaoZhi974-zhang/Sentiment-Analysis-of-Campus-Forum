@@ -186,7 +186,12 @@ def capture(hwnd: int, out_path: str, background: bool = True) -> str:
 # OCR
 # ============================================================
 
-async def _ocr_async(path: str) -> str:
+async def _ocr_lines_async(path: str) -> List[dict]:
+    """OCR 一次，返回带坐标的行：[{text, x0, y0, x1, y1}]（像素坐标）。
+
+    与旧 _ocr_async 同一次识别，文本内容完全一致（line.text 逐行拼接），
+    解析行为不变；额外带上行包围盒供卡片裁剪。
+    """
     from winsdk.windows.media.ocr import OcrEngine
     from winsdk.windows.globalization import Language
     from winsdk.windows.graphics.imaging import BitmapDecoder, BitmapPixelFormat
@@ -201,7 +206,21 @@ async def _ocr_async(path: str) -> str:
     decoder = await BitmapDecoder.create_async(stream)
     bitmap = await decoder.get_software_bitmap_async(BitmapPixelFormat.BGRA8, 0)
     result = await engine.recognize_async(bitmap)
-    return "\n".join(line.text for line in result.lines)
+    lines: List[dict] = []
+    for line in result.lines:
+        words = [(w.text, w.bounding_rect.x, w.bounding_rect.y,
+                  w.bounding_rect.width, w.bounding_rect.height)
+                 for w in line.words]
+        if not words:
+            continue
+        lines.append({
+            "text": line.text,
+            "x0": min(t[1] for t in words),
+            "y0": min(t[2] for t in words),
+            "x1": max(t[1] + t[3] for t in words),
+            "y1": max(t[2] + t[4] for t in words),
+        })
+    return lines
 
 
 # WinRT/winsdk 对「每次调用都 asyncio.run 新建-销毁事件循环」非常脆弱，
@@ -221,10 +240,16 @@ def _ensure_ocr_loop() -> asyncio.AbstractEventLoop:
         return _ocr_loop
 
 
-def ocr(path: str) -> str:
+def ocr_lines(path: str) -> List[dict]:
+    """同步 OCR，返回带坐标的行列表（进程级常驻循环）。"""
     loop = _ensure_ocr_loop()
-    future = asyncio.run_coroutine_threadsafe(_ocr_async(path), loop)
+    future = asyncio.run_coroutine_threadsafe(_ocr_lines_async(path), loop)
     return future.result(timeout=90)
+
+
+def ocr(path: str) -> str:
+    """同步 OCR，仅返回文本（与历史行为完全一致：逐行 line.text 拼接）。"""
+    return "\n".join(ln["text"] for ln in ocr_lines(path))
 
 
 # ============================================================

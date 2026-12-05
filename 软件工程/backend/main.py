@@ -25,7 +25,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse, JSONResponse, RedirectResponse
+from fastapi.responses import StreamingResponse, JSONResponse, RedirectResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -44,6 +44,13 @@ from service.sentiment import analyze, crisis_check  # noqa: E402
 from service.ws import FeedHub  # noqa: E402
 
 FRONTEND_DIR = BASE_DIR.parent / "frontend"
+# 树洞帖子卡片截图目录（爬虫裁剪保存，前端「查看原帖」展示）
+CARD_SHOTS_DIR = BASE_DIR / "data" / "card_shots"
+
+
+def card_filename(external_id: str) -> str:
+    """external_id → 卡片文件名（冒号换下划线，避免 Windows 文件名非法）。"""
+    return (external_id or "").replace(":", "_") + ".png"
 
 hub = FeedHub()
 manager = ProbeManager(hub.broadcast)
@@ -191,7 +198,25 @@ def api_posts(
     source: str | None = None,
 ) -> dict:
     items = db.list_posts(limit=limit, sentiment=sentiment, risk=risk, source=source)
+    for item in items:
+        # 树洞帖卡片截图（「查看原帖」弹窗用）；狐友帖走 url 链接，无需卡片
+        item["has_card"] = bool(
+            item.get("external_id")
+            and (CARD_SHOTS_DIR / card_filename(item["external_id"])).is_file()
+        )
     return {"items": items, "count": len(items)}
+
+
+@app.get("/api/posts/{post_id}/card")
+def api_post_card(post_id: int) -> FileResponse:
+    """树洞帖子卡片截图：界面「查看原帖」展示（和树洞里看到的一致）。"""
+    post = db.get_post(post_id)
+    if not post or not post.get("external_id"):
+        raise HTTPException(status_code=404, detail="帖子不存在")
+    card = CARD_SHOTS_DIR / card_filename(post["external_id"])
+    if not card.is_file():
+        raise HTTPException(status_code=404, detail="该帖子暂无原帖截图（仅新抓取的树洞帖有）")
+    return FileResponse(card, media_type="image/png")
 
 
 @app.post("/api/posts/{post_id}/risk")
