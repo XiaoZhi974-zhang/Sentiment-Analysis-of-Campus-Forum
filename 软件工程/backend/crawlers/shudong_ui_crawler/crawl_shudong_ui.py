@@ -122,26 +122,26 @@ def save_recent(recent: list) -> None:
         log(f"状态保存失败: {exc}")
 
 
-# 图片帖 OCR 乱码特征字：偏旁部首独立成字 + 生僻字。
-# 正常文字帖几乎不会出现 ≥2 个不同乱码字；图片帖（课表/成绩截图等）的
-# OCR 结果则密集出现。经验证：对 640 余条历史帖子零误伤。
+# 图片帖 OCR 乱码特征字：偏旁部首独立成字 + 生僻字（持续补充实测样本）。
+# 正常文字帖几乎不会密集出现；图片帖（课表/成绩截图等）的 OCR 结果则
+# 密集出现。规则：≥3 个不同乱码字，或 2 个乱码字间距很近 → 整条丢弃；
+# 否则乱码前有 ≥6 个汉字的干净正文 → 截断保留（真帖 + 相邻图片卡片噪声）。
 OCR_GARBAGE_CHARS = set(
     "匚凵匕丿丶亻氵厶夂夊冼谘庶莊皓岫懊悍夻鮝粼嵝镔伽櫧巫圭忑鬲廴辶冖宀亠爫癶弋彡犭忄扌讠纟钅礻衤"
+    "刂牝闩朔陌彰廿蜘罒麿乚灬"
 )
 
 
 def trim_garbage(body: str):
-    """图片帖 OCR 乱码处理，返回 (处理后的正文, 是否应丢弃)。
-
-    - 无乱码 → 原样返回
-    - 乱码前有 ≥6 个汉字的干净正文 → 截断保留干净部分（真帖 + 相邻图片卡片噪声）
-    - 其余（乱码主导）→ 返回 (None, True)：丢弃且不记入 seen/recent，
-      避免每轮 OCR 变体把同一图片帖反复入库
-    """
-    hits = [i for i, ch in enumerate(body) if ch in OCR_GARBAGE_CHARS]
+    """图片帖 OCR 乱码处理，返回 (处理后的正文, 是否应丢弃)。"""
+    hits = [(i, ch) for i, ch in enumerate(body) if ch in OCR_GARBAGE_CHARS]
     if not hits:
         return body, False
-    prefix = body[: hits[0]]
+    distinct = {ch for _, ch in hits}
+    dense = len(hits) >= 2 and (hits[-1][0] - hits[0][0]) < 15
+    if len(distinct) >= 3 or (len(distinct) == 2 and dense):
+        return None, True  # 密集乱码：整条丢弃（不记 seen，变体不再重复入库）
+    prefix = body[: hits[0][0]]
     if len(re.findall(r"[一-鿿]", prefix)) >= 6:
         return prefix.strip(" ·|>凸@．,，。、"), False
     return None, True
@@ -204,8 +204,14 @@ def _save_card_shots(shot_path: str, parsed_items: list, lines: list) -> None:
     """把当前屏帖子卡片从截图裁剪保存，供界面「查看原帖」弹窗展示。
 
     parsed_items: [(item, external_id, dropped)]，与 parse_posts 输出顺序一致。
-    卡片区域按「帖子头行（作者行）」的 OCR 坐标切分：首帖可能无头（顶部
-    截断），此时首帖区域为 [0, 第一个头行)；其余帖子按头行顺序一一对应。
+    裁剪规则：
+      - 顶部被截断的无头帖（作者行不可见）不裁剪：上边界不可靠，
+        会混入小程序标题栏/热门话题区；
+      - 卡片顶部 = 作者行上方 40px（头像区），底部 = 下一张作者行上方 40px；
+      - 最后一张的底部 = 小程序底部导航（首页/搜索/发帖/消息/我的）上方，
+        避免把导航栏和空白截进图里；
+      - 作者码校验：若头部行与帖子作者对不上（OCR 漏检导致错位），在附近
+        ±4 行内寻找匹配，找不到就跳过该帖，宁缺勿错。
     """
     non_dropped = [(item, eid) for item, eid, dropped in parsed_items if not dropped]
     if not non_dropped:
@@ -217,27 +223,54 @@ def _save_card_shots(shot_path: str, parsed_items: list, lines: list) -> None:
     height = im.height
     head_idx = [i for i, ln in enumerate(lines) if _head_at_line(ln["text"])]
     pre_head = len(non_dropped) > len(head_idx)
-    regions: list = []  # (external_id, 头行在 lines 中的序号；首帖无头用 None)
-    if pre_head:
-        regions.append((non_dropped[0][1], None))
     start = 1 if pre_head else 0
+
+    # 作者码校验 + 附近搜索，得到 (external_id, 头行序号) 的可靠列表。
+    # 约束：头行的 y 坐标必须随帖子顺序严格递增（OCR 行序不保证按 y 排序，
+    # 必须比 y 而不是行号），违反的匹配丢弃——否则相邻卡片区域倒挂，
+    # 产生 20px 碎片图。
+    verified: list = []
+    prev_y = -1.0
     for k in range(start, len(non_dropped)):
         hi = k - start
         if hi >= len(head_idx):
             break
-        regions.append((non_dropped[k][1], head_idx[hi]))
+        eid = non_dropped[k][1]
+        author = non_dropped[k][0].get("author") or ""
+        found = None
+        for di in range(max(0, head_idx[hi] - 4), min(len(lines), head_idx[hi] + 5)):
+            if author and author in lines[di]["text"].replace(" ", "") and lines[di]["y0"] > prev_y:
+                found = di
+                break
+        if found is not None:
+            verified.append((eid, found))
+            prev_y = lines[found]["y0"]
+    if not verified:
+        return
+
+    # 底部导航位置（最后一张卡片的下边界）
+    nav_chars = set("首页搜索发帖消息我的")
+    nav_y = None
+    for ln in lines:
+        t = ln["text"].replace(" ", "")
+        if len(t) >= 2 and set(t) <= nav_chars:
+            nav_y = ln["y0"] if nav_y is None else min(nav_y, ln["y0"])
+    last_bottom = int(nav_y - 12) if nav_y else height
+
     try:
         CARD_DIR.mkdir(parents=True, exist_ok=True)
     except OSError:
         return
-    for n, (eid, hpos) in enumerate(regions):
-        top = max(0, int(lines[hpos]["y0"] - 6)) if hpos is not None else 0
-        if n + 1 < len(regions):
-            nxt = regions[n + 1][1]
-            bottom = int(lines[nxt]["y0"] - 4) if nxt is not None else height
+    MARGIN = 40
+    for n, (eid, hpos) in enumerate(verified):
+        top = max(0, int(lines[hpos]["y0"] - MARGIN))
+        if n + 1 < len(verified):
+            bottom = int(lines[verified[n + 1][1]]["y0"] - MARGIN)
         else:
-            bottom = height
-        bottom = min(height, max(top + 12, bottom))
+            bottom = last_bottom
+        if bottom - top < 20:
+            continue  # 区域重叠/异常：跳过，宁缺勿错
+        bottom = min(height, bottom)
         try:
             crop = im.crop((0, top, im.width, bottom))
             crop.save(CARD_DIR / card_filename(eid))
