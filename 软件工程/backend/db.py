@@ -151,6 +151,34 @@ def insert_post(post: dict) -> dict | None:
     return _row_to_post(row) if row else None
 
 
+def update_post_by_external_id(external_id: str, fields: dict) -> dict | None:
+    """按 external_id 更新帖子字段（爬虫点进详情页补全正文用）。
+
+    仅允许白名单字段，避免误改 sentiment/risk 等分析结果。
+    """
+    allowed = {"title", "content", "published_at", "author"}
+    sets: list[str] = []
+    params: dict = {"external_id": external_id}
+    for key, value in (fields or {}).items():
+        if key not in allowed or value is None:
+            continue
+        sets.append(f"{key} = :{key}")
+        params[key] = value
+    if not sets:
+        return None
+    with get_conn() as conn:
+        cursor = conn.execute(
+            f"UPDATE posts SET {', '.join(sets)} WHERE external_id = :external_id",
+            params,
+        )
+        if cursor.rowcount == 0:
+            return None
+        row = conn.execute(
+            "SELECT * FROM posts WHERE external_id = ?", (external_id,)
+        ).fetchone()
+    return _row_to_post(row) if row else None
+
+
 def count_posts() -> int:
     with get_conn() as conn:
         return int(conn.execute("SELECT COUNT(*) FROM posts").fetchone()[0])

@@ -354,3 +354,17 @@ class ProbeManager:
         elif etype == "error":
             self._last_error = event
             await self._broadcast(event)
+        elif etype == "update":
+            # 爬虫点进详情页补全正文后的事件：按 external_id 更新已有帖子
+            ext = str(event.get("external_id") or "")
+            if not ext:
+                return
+            try:
+                record = await asyncio.to_thread(
+                    db.update_post_by_external_id, ext, event.get("fields") or {}
+                )
+            except Exception as exc:  # noqa: BLE001 - 更新失败不能阻塞探针
+                print(f"[probe] 帖子补全失败 {ext}: {exc}", flush=True)
+                return
+            if record:
+                await self._broadcast({"type": "post_update", "post": record})
