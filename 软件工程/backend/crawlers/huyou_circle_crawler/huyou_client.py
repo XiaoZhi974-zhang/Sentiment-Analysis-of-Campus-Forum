@@ -91,12 +91,14 @@ def normalize_feed_item(raw: dict, circle_id: str) -> Optional[dict]:
     if isinstance(score, (int, float)) and score > 1e12:
         created = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(score / 1000))
     content = (f.get("content") or "").strip()
+    # 帖子详情页 URL：狐友 Web 端在圈子页用 ?feedId= 打开帖子详情（分享链接同此格式）
+    url = f"https://w.sohu.com/circle/{circle_id}?feedId={fid}"
     return {
         "external_id": f"huyou:{fid}",
         "author": f.get("userName") or "狐友用户",
         "title": content[:32] + ("…" if len(content) > 32 else ""),
         "content": content,
-        "url": "",
+        "url": url,
         "published_at": created,
         # 以下为扩展字段（库表没有对应列，供日志/调试参考）
         "views": f.get("exposureCount"),
