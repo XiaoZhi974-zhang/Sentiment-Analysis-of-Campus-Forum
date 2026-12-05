@@ -37,13 +37,23 @@ from pathlib import Path
 from ui_scraper import (
     _head_at_line,
     capture,
+    extract_published_at,
     find_window,
     make_external_id,
     ocr_lines,
     parse_posts,
     scroll,
 )
-from ui_refresh import _InvisibleGuard, ensure_home_latest, heal_window, refresh_latest, snap_path
+from ui_refresh import (
+    _InvisibleGuard,
+    _page_kind,
+    ensure_home_latest,
+    heal_window,
+    img_to_screen,
+    real_click,
+    refresh_latest,
+    snap_path,
+)
 
 from PIL import Image
 
@@ -182,10 +192,11 @@ def _round_sleep(started: float, interval: float) -> float:
     return max(1.0, remaining)
 
 
-# 用户空闲多久（秒）才允许做「切新回→最新」真实点击拉新。
+# 用户空闲多久（秒）才允许做「切新回→最新」真实点击拉新与详情页点击。
 # 用户正在操作鼠标时只做纯截屏抓取（不碰鼠标、不改窗口样式），
 # 避免抢鼠标、避免守卫样式与用户点击互相干扰。
-IDLE_REFRESH_MIN = 15.0
+# 可用环境变量 SHUDONG_IDLE_MIN 覆盖（0 = 调试时不设门槛）。
+IDLE_REFRESH_MIN = float(os.environ.get("SHUDONG_IDLE_MIN", "15") or 15)
 
 
 def idle_seconds() -> float:
@@ -200,7 +211,7 @@ def idle_seconds() -> float:
     return 999.0
 
 
-def _save_card_shots(shot_path: str, parsed_items: list, lines: list) -> None:
+def _save_card_shots(shot_path: str, parsed_items: list, lines: list) -> list:
     """把当前屏帖子卡片从截图裁剪保存，供界面「查看原帖」弹窗展示。
 
     parsed_items: [(item, external_id, dropped)]，与 parse_posts 输出顺序一致。
@@ -212,14 +223,18 @@ def _save_card_shots(shot_path: str, parsed_items: list, lines: list) -> None:
         避免把导航栏和空白截进图里；
       - 作者码校验：若头部行与帖子作者对不上（OCR 漏检导致错位），在附近
         ±4 行内寻找匹配，找不到就跳过该帖，宁缺勿错。
+
+    返回已保存的区域列表 [{"eid", "line", "top", "bottom"}]，
+    供详情页点击流程使用（line 为作者行在 lines 中的序号）。
     """
+    regions: list = []
     non_dropped = [(item, eid) for item, eid, dropped in parsed_items if not dropped]
     if not non_dropped:
-        return
+        return regions
     try:
         im = Image.open(shot_path)
     except OSError:
-        return
+        return regions
     height = im.height
     head_idx = [i for i, ln in enumerate(lines) if _head_at_line(ln["text"])]
     pre_head = len(non_dropped) > len(head_idx)
@@ -243,10 +258,10 @@ def _save_card_shots(shot_path: str, parsed_items: list, lines: list) -> None:
                 found = di
                 break
         if found is not None:
-            verified.append((eid, found))
+            verified.append((eid, found, author))
             prev_y = lines[found]["y0"]
     if not verified:
-        return
+        return regions
 
     # 底部导航位置（最后一张卡片的下边界）
     nav_chars = set("首页搜索发帖消息我的")
@@ -260,9 +275,9 @@ def _save_card_shots(shot_path: str, parsed_items: list, lines: list) -> None:
     try:
         CARD_DIR.mkdir(parents=True, exist_ok=True)
     except OSError:
-        return
+        return regions
     MARGIN = 40
-    for n, (eid, hpos) in enumerate(verified):
+    for n, (eid, hpos, author) in enumerate(verified):
         top = max(0, int(lines[hpos]["y0"] - MARGIN))
         if n + 1 < len(verified):
             bottom = int(lines[verified[n + 1][1]]["y0"] - MARGIN)
@@ -271,21 +286,37 @@ def _save_card_shots(shot_path: str, parsed_items: list, lines: list) -> None:
         if bottom - top < 20:
             continue  # 区域重叠/异常：跳过，宁缺勿错
         bottom = min(height, bottom)
+        # 该帖在列表中是否被「全文」截断（详情页点击的候选条件之一）
+        seg_end = verified[n + 1][1] if n + 1 < len(verified) else len(lines)
+        truncated = any(
+            "全文" in (lines[i]["text"] or "").replace(" ", "")
+            for i in range(hpos + 1, min(seg_end, len(lines)))
+        )
+        regions.append({
+            "eid": eid, "line": hpos, "top": top, "bottom": bottom,
+            "truncated": truncated,
+            "author": author,
+        })
         try:
             crop = im.crop((0, top, im.width, bottom))
             crop.save(CARD_DIR / card_filename(eid))
         except OSError as exc:
             log(f"卡片截图保存失败 {eid}: {exc}")
+    return regions
 
 
 def _scrape_round(hwnd: int, tmp_shot: str, args: argparse.Namespace, seen: set, recent: list):
-    """滚动 + 截屏解析一轮，返回 (识别条数, 新帖列表)。"""
+    """滚动 + 截屏解析一轮，返回 (识别条数, 新帖列表, 首屏卡片区域列表)。
+
+    卡片区域 [{eid, line, top, bottom}] 供详情页点击流程使用。
+    """
     # 尝试回列表顶部（本窗口滚动通道可能失效，尽力而为）
     scroll(hwnd, 120, 2)
     time.sleep(0.5)
 
     fetched = 0
     fresh_items: list = []
+    regions: list = []
     prev_first = None
     for page in range(1, args.pages + 1):
         mode = capture(hwnd, tmp_shot, background=not args.foreground)
@@ -310,7 +341,9 @@ def _scrape_round(hwnd: int, tmp_shot: str, args: argparse.Namespace, seen: set,
             parsed_items.append((item, make_external_id(item["author"], body), False))
 
         # 卡片截图：所有可见帖都存图（老帖也能看图），按解析顺序对应头行
-        _save_card_shots(tmp_shot, parsed_items, lines)
+        page_regions = _save_card_shots(tmp_shot, parsed_items, lines)
+        if page == 1:
+            regions = page_regions
 
         for item, external_id, dropped in parsed_items:
             if dropped:
@@ -329,12 +362,120 @@ def _scrape_round(hwnd: int, tmp_shot: str, args: argparse.Namespace, seen: set,
                 "content": body + (f"（{item['views']}次围观）" if item["views"] else ""),
                 "url": "",
                 "published_at": item.get("published_at") or "",
+                "raw_item": item,  # 详情补全用：作者码等原始信息
             })
         log(f"第 {page} 屏 [{mode}]：识别 {len(parsed)} 条，新 {len(fresh_items)} 条")
         if page < args.pages:
             scroll(hwnd, -120, random.randint(3, 5))
             time.sleep(random.uniform(2.0, 3.5))
-    return fetched, fresh_items
+    return fetched, fresh_items, regions
+
+
+def _save_detail_card(shot_path: str, lines: list, eid: str) -> None:
+    """详情页截图裁剪保存为卡片图：去掉顶部「详情」标题栏与底部输入栏。"""
+    try:
+        im = Image.open(shot_path)
+    except OSError:
+        return
+    top = 0
+    for ln in lines:
+        t = (ln["text"] or "").replace(" ", "")
+        if len(t) >= 2 and t != "详情":
+            top = max(0, int(ln["y0"] - 15))
+            break
+    bottom = max(top + 20, im.height - 40)
+    try:
+        im.crop((0, top, im.width, bottom)).save(CARD_DIR / card_filename(eid))
+    except OSError as exc:
+        log(f"详情截图保存失败 {eid}: {exc}")
+
+
+def _detail_round(hwnd: int, tmp_shot: str, args: argparse.Namespace,
+                  regions: list, fresh_items: list, seen: set) -> None:
+    """点进帖子详情页：抓完整正文 + 存详情截图（覆盖列表卡片图）。
+
+    候选：本轮新帖 + 列表中被「全文」截断的帖，每轮最多 detail_limit 条。
+    仅在全屏守卫（透明置顶）内调用——真实点击期间窗口不可见、不抢焦点。
+    已在库的帖子通过 update 事件补全，新帖直接改待发字段。
+    """
+    limit = int(getattr(args, "detail_limit", 3))
+    if limit <= 0 or not regions:
+        return
+    fresh_by_eid = {fi["external_id"]: fi for fi in fresh_items if not fi.get("_emitted")}
+    candidates = []
+    for r in regions:
+        if r["eid"] in fresh_by_eid or r.get("truncated"):
+            candidates.append(r)
+        if len(candidates) >= limit:
+            break
+    if not candidates:
+        return
+    log(f"[detail] 本轮点进 {len(candidates)} 条帖子详情")
+
+    for r in candidates:
+        eid = r["eid"]
+        try:
+            im = Image.open(tmp_shot)
+            ix = im.width // 2
+            iy = r["top"] + 30 + (r["bottom"] - r["top"]) // 3
+            sx, sy = img_to_screen(hwnd, tmp_shot, ix, iy)
+        except OSError:
+            continue
+        real_click(sx, sy, wait=2.5)
+        time.sleep(1.2)
+        shot2 = snap_path("detail")
+        capture(hwnd, shot2, background=not args.foreground)
+        d_lines = ocr_lines(shot2)
+        d_text = "\n".join(ln["text"] for ln in d_lines)
+        if _page_kind(d_text) != "detail":
+            log(f"[detail] 点击未进入详情页（{_page_kind(d_text)}），跳过 {eid}")
+            ensure_home_latest(hwnd)
+            time.sleep(1.0)
+            continue
+        d_posts = parse_posts(d_text)
+        if not d_posts:
+            ensure_home_latest(hwnd)
+            time.sleep(1.0)
+            continue
+        # 作者码校验：详情页第一帖作者应与点击目标一致，防止列表在
+        # 截屏与点击之间被刷新重排后点错相邻帖子、内容张冠李戴。
+        d_author = d_posts[0].get("author") or ""
+        want = r.get("author") or ""
+        if d_author != "同学" and want and d_author != want:
+            log(f"[detail] 详情作者 {d_author!r} 与目标 {want!r} 不符，跳过 {eid[:14]}")
+            ensure_home_latest(hwnd)
+            time.sleep(1.0)
+            continue
+        body, drop = trim_garbage(d_posts[0]["content"])
+        if drop or not body or len(body) < 2:
+            ensure_home_latest(hwnd)
+            time.sleep(1.0)
+            continue
+        body = body.strip()
+        title = body[:32] + ("…" if len(body) > 32 else "")
+        published = d_posts[0].get("published_at") or extract_published_at(d_text)[0]
+        _save_detail_card(shot2, d_lines, eid)
+        if eid in fresh_by_eid:
+            fi = fresh_by_eid[eid]
+            fi["title"] = title
+            fi["content"] = body
+            if published:
+                fi["published_at"] = published
+            log(f"[detail] 新帖补全 {eid[:14]}: {body[:26]}")
+        elif eid in seen:
+            emit({
+                "type": "update",
+                "external_id": eid,
+                "fields": {
+                    "title": title,
+                    "content": body,
+                    "published_at": published or None,
+                },
+            })
+            log(f"[detail] 旧帖补全 {eid[:14]}: {body[:26]}")
+        # 返回列表（点左上返回箭头，全程不可见）
+        ensure_home_latest(hwnd)
+        time.sleep(1.0)
 
 
 def run(args: argparse.Namespace) -> None:
@@ -369,9 +510,11 @@ def run(args: argparse.Namespace) -> None:
 
             fetched = 0
             fresh_items = []
+            regions = []
             if args.refresh and idle_seconds() >= IDLE_REFRESH_MIN:
-                # 拉新模式：整个回合（拉新点击 + 滚动 + 截屏解析）都必须在透明置顶守卫内——
-                # 窗口被遮挡时 Chromium 停止绘制，压底后再截屏只会拿到冻结旧帧。
+                # 拉新模式：整个回合（拉新点击 + 滚动 + 截屏解析 + 详情补全）
+                # 都必须在透明置顶守卫内——窗口被遮挡时 Chromium 停止绘制，
+                # 压底后再截屏只会拿到冻结旧帧。
                 with _InvisibleGuard(hwnd):
                     # 列表只在页面 onShow 时拉新，后台久放会冻结；
                     # 「切新回→切最新」等效退出重进，触发数据重取。
@@ -384,13 +527,17 @@ def run(args: argparse.Namespace) -> None:
                             fetched = -1
 
                     if fetched != -1:
-                        fetched, fresh_items = _scrape_round(hwnd, tmp_shot, args, seen, recent)
+                        fetched, fresh_items, regions = _scrape_round(
+                            hwnd, tmp_shot, args, seen, recent
+                        )
+                        # 点进帖子详情：抓完整正文 + 详情截图（新帖与「全文」截断帖）
+                        _detail_round(hwnd, tmp_shot, args, regions, fresh_items, seen)
             else:
                 # 用户正在操作鼠标，或拉新关闭：本轮不点击、不碰窗口样式，
                 # 纯后台截屏抓取当前列表内容（不抢鼠标、不干扰用户操作）。
                 if args.refresh:
                     log(f"用户空闲 {idle_seconds():.0f}s < {IDLE_REFRESH_MIN:.0f}s，本轮跳过拉新点击，仅抓当前列表")
-                fetched, fresh_items = _scrape_round(hwnd, tmp_shot, args, seen, recent)
+                fetched, fresh_items, regions = _scrape_round(hwnd, tmp_shot, args, seen, recent)
 
             if fetched == -1:
                 if args.once:
@@ -405,7 +552,12 @@ def run(args: argparse.Namespace) -> None:
 
             latency_ms = int((time.time() - started) * 1000)
             for item in fresh_items:
-                emit({"type": "post", "source": args.source, **item})
+                emit({
+                    "type": "post",
+                    "source": args.source,
+                    **{k: item[k] for k in
+                       ("external_id", "author", "title", "content", "url", "published_at")},
+                })
             emit({
                 "type": "status", "source": args.source, "status": "ok", "http": 200,
                 "items": fetched, "new": len(fresh_items),
@@ -444,6 +596,8 @@ def main() -> None:
                              "默认关闭，按当前列表内容抓取")
     parser.add_argument("--once", action="store_true", help="只抓取一次后退出")
     parser.add_argument("--pages", type=int, default=1, help="每轮抓取屏数（滚动翻页）")
+    parser.add_argument("--detail-limit", type=int, default=3,
+                        help="每轮点进详情页的帖子数上限（新帖 + 被「全文」截断的帖）")
     parser.add_argument("--foreground", action="store_true",
                         help="调试用：后台截屏失败时允许前台全屏回退（会抢焦点）；默认纯后台不抢焦点")
     args = parser.parse_args()
