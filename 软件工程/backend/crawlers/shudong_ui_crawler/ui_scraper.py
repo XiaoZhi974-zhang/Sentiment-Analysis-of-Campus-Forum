@@ -270,13 +270,17 @@ RE_HEAD = re.compile(r"某同(?:学)?\s*(?P<author>[A-Za-z0-9'、．.]{2,16})")
 RE_AUTHOR_CODE = re.compile(r"(?P<author>[A-Za-z0-9]{6,12})\s*$")
 # 围观数 OCR 常见变体：次围观 / 次闱观 / 次雨观 / 次闱呗 / 次雨呗 / 次闱规
 RE_VIEWS = re.compile(r"(?P<views>\d+)\s*次(?:围观|[闱雨][观呗规])")
+# 模糊版：OCR 常把数字读成字母（8→H/B、0→O、1→l/I、9→g、5→S），
+# 数字不可靠但「N次围观」位置可靠——用于正文清洗与帖子边界拆分。
+RE_VIEWS_FUZZY = re.compile(r"[\dOoIlSBHgs]{1,4}\s*次(?:围观|[闱雨][观呗规])")
 # 忽略大小写：OCR 常把「寻找灵魂cp」读成「寻找灵魂CP」，大小写敏感的
-# 过滤会漏掉，导致热门话题条目被并进帖子内容
+# 过滤会漏掉，导致热门话题条目被并进帖子内容。
+# 一〉/〉 是热门话题卡片右侧箭头（>）的 OCR 结果，也一并过滤。
 RE_NOISE = re.compile(
     r"(最新|新回|我发|我回|我赞|热门话题|蹲蹲|置顶|全文|"
     r"\d+\s*[条项]讨论|刚\s*刚|刚刚|分配对象|霸王餐|课表查询|选课评价|"
     r"寻找灵魂cp|每天薅羊毛|每天薅年|上课提醒|精准选课|精准选讲|选课评f|"
-    r"别藏着掖着|快说说你的看法)",
+    r"别藏着掖着|快说说你的看法|一〉|〉)",
     re.IGNORECASE,
 )
 RE_JUNK_LINE = re.compile(r'^[\d\s@凸蹲赞评论只间转分享收藏·|>\-—_()[\]】〔〕“”"\'。．]*$')
@@ -312,6 +316,7 @@ def _body_from_seg(seg: str) -> tuple[str, Optional[int]]:
     for ln in seg.splitlines():
         if ln.strip() == "中财树洞":   # 小程序 App 标题行
             continue
+        ln = RE_VIEWS_FUZZY.sub(" ", ln)  # 先洗模糊变体（含严格版能匹配的）
         ln = RE_VIEWS.sub(" ", ln)
         ln = RE_NOISE.sub(" ", ln)
         ln = RE_CARD_PREFIX.sub("", ln)
@@ -447,7 +452,7 @@ def parse_posts(text: str) -> List[dict]:
         之后若还有实质内容，说明段内混入了下一篇帖子，就地拆开——
         前半归当前作者（无围观数时围观记 None），后半归「同学」。
         """
-        views_hits = list(RE_VIEWS.finditer(seg))
+        views_hits = list(RE_VIEWS_FUZZY.finditer(seg))
         split_at = None
         if views_hits:
             first = views_hits[0]
@@ -460,10 +465,11 @@ def parse_posts(text: str) -> List[dict]:
             seg_a = seg[: split_at.start()]
             seg_b = seg[split_at.end():]
             # 只有一段围观数时，它属于后半（置顶帖）；两段以上则前半
-            # 也保留自己的围观数（第一个匹配）
+            # 也保留自己的围观数（用严格正则取值，模糊匹配只作边界）
             views_a = None
             if len(views_hits) >= 2:
-                views_a = int(views_hits[0].group("views"))
+                mv = RE_VIEWS.search(seg_a)
+                views_a = int(mv.group("views")) if mv else None
             parts.append((seg_a, author, views_a))
             parts.append((seg_b, "同学", None))
         else:
@@ -483,12 +489,10 @@ def parse_posts(text: str) -> List[dict]:
                         "published_at": published_at})
         return out
 
-    # 顶部无头块：首个头之前常是被截断作者行的帖子（如 OCR 丢头的置顶/最新帖）
-    pre_end = heads[0][0] if heads else len(lines)
-    for post in _make_posts("\n".join(lines[:pre_end]), "同学"):
-        if _han_count(post["content"]) >= 8:
-            posts.append(post)
-
+    # 「热门话题」区块位于「最新」tab 上方（含推荐大图帖 + 话题卡片，
+    # 卡片右侧带 > 箭头），不属于最新列表。该区块没有「某同学+代号」
+    # 作者行，此前被当作无头帖抓取，导致热门话题内容混进帖子。
+    # 现在直接跳过：只提取第一个作者行之后的「最新」列表帖子。
     for idx, (line_i, author, hend) in enumerate(heads):
         seg_lines = [lines[line_i][hend:]]
         end_i = heads[idx + 1][0] if idx + 1 < len(heads) else len(lines)
