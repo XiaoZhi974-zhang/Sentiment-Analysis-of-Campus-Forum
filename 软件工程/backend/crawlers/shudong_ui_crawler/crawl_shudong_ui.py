@@ -47,6 +47,7 @@ from ui_scraper import (
 from ui_refresh import (
     _InvisibleGuard,
     _page_kind,
+    click_back,
     ensure_home_latest,
     heal_window,
     img_to_screen,
@@ -210,7 +211,7 @@ def _round_sleep(started: float, interval: float) -> float:
 # 用户正在操作鼠标时只做纯截屏抓取（不碰鼠标、不改窗口样式），
 # 避免抢鼠标、避免守卫样式与用户点击互相干扰。
 # 可用环境变量 SHUDONG_IDLE_MIN 覆盖（0 = 调试时不设门槛）。
-IDLE_REFRESH_MIN = float(os.environ.get("SHUDONG_IDLE_MIN", "6") or 6)
+IDLE_REFRESH_MIN = float(os.environ.get("SHUDONG_IDLE_MIN", "0") or 0)
 
 
 def idle_seconds() -> float:
@@ -268,7 +269,11 @@ def _save_card_shots(shot_path: str, parsed_items: list, lines: list) -> list:
         author = non_dropped[k][0].get("author") or ""
         found = None
         for di in range(max(0, head_idx[hi] - 4), min(len(lines), head_idx[hi] + 5)):
-            if author and author in lines[di]["text"].replace(" ", "") and lines[di]["y0"] > prev_y:
+            if not (lines[di]["y0"] > prev_y):
+                continue
+            # 「同学」是置顶/无头帖的兜底作者名，头行文本里没有这两个字，
+            # 不做文本匹配，取范围内 y 合法的头行即可。
+            if not author or author == "同学" or author in lines[di]["text"].replace(" ", ""):
                 found = di
                 break
         if found is not None:
@@ -291,14 +296,28 @@ def _save_card_shots(shot_path: str, parsed_items: list, lines: list) -> list:
     except OSError:
         return regions
     MARGIN = 40
+    # 列表卡片被「全文」截断，正常卡高有限；区域高过此值多半是漏配的邻帖头
+    # 把下一张整卡圈了进来（宁缺勿错，截到正常卡高）。
+    MAX_REGION_H = 620
+    head_ys = sorted(lines[i]["y0"] for i in head_idx)
     for n, (eid, hpos, author) in enumerate(verified):
         top = max(0, int(lines[hpos]["y0"] - MARGIN))
         if n + 1 < len(verified):
             bottom = int(lines[verified[n + 1][1]]["y0"] - MARGIN)
         else:
             bottom = last_bottom
-        if bottom - top < 20:
-            continue  # 区域重叠/异常：跳过，宁缺勿错
+        # 防御性收底：区域内若出现其它已识别头行（错位漏配的邻帖头），
+        # 以最上面一个为界截断，防止邻帖整卡混进本帖截图。
+        my_y = lines[hpos]["y0"]
+        for hy in head_ys:
+            if my_y + 25 < hy < bottom - 12:
+                bottom = int(hy - 30)
+                break
+        if bottom - top > MAX_REGION_H:
+            bottom = top + MAX_REGION_H
+        # 正常单卡 ≥150px；碎片（重复头行误切、贴边截断）宁缺勿错直接跳过
+        if bottom - top < 110:
+            continue
         bottom = min(height, bottom)
         # 该帖在列表中是否被「全文」截断（详情页点击的候选条件之一）
         seg_end = verified[n + 1][1] if n + 1 < len(verified) else len(lines)
@@ -319,18 +338,23 @@ def _save_card_shots(shot_path: str, parsed_items: list, lines: list) -> list:
     return regions
 
 
-def _scrape_round(hwnd: int, tmp_shot: str, args: argparse.Namespace, seen: set, recent: list):
-    """滚动 + 截屏解析一轮，返回 (识别条数, 新帖列表, 首屏卡片区域列表)。
+def _scrape_round(hwnd: int, tmp_shot: str, args: argparse.Namespace, seen: set, recent: list,
+                  do_detail: bool = True):
+    """滚动 + 截屏解析一轮，返回 (识别条数, 新帖列表)。
 
-    卡片区域 [{eid, line, top, bottom}] 供详情页点击流程使用。
+    do_detail=True 时每屏解析后立刻点进该屏帖子详情（截详情页存图、补全正文）——
+    必须在翻页前做：点击坐标以当前屏截屏为基准，翻页后坐标就失效了。
+    每轮详情点击总数由 --detail-limit 控制（budget 跨屏共享）。
     """
-    # 尝试回列表顶部（本窗口滚动通道可能失效，尽力而为）
-    scroll(hwnd, 120, 2)
+    # 尽力回列表顶部：上一轮翻页+详情往返会把列表留在深处，只滚 2 格
+    # 不够回顶（会越滚越深、最后每屏相同）。16 格 ≈ 1900px，超过一轮
+    # 下滚总量（2 页 × 3~5 格）；已在顶部时多滚无副作用。
+    scroll(hwnd, 120, 16)
     time.sleep(0.5)
 
     fetched = 0
     fresh_items: list = []
-    regions: list = []
+    budget = {"left": max(0, int(getattr(args, "detail_limit", 3)))}
     prev_first = None
     for page in range(1, args.pages + 1):
         mode = capture(hwnd, tmp_shot, background=not args.foreground)
@@ -356,8 +380,6 @@ def _scrape_round(hwnd: int, tmp_shot: str, args: argparse.Namespace, seen: set,
 
         # 卡片截图：所有可见帖都存图（老帖也能看图），按解析顺序对应头行
         page_regions = _save_card_shots(tmp_shot, parsed_items, lines)
-        if page == 1:
-            regions = page_regions
 
         for item, external_id, dropped in parsed_items:
             if dropped:
@@ -369,9 +391,11 @@ def _scrape_round(hwnd: int, tmp_shot: str, args: argparse.Namespace, seen: set,
             if is_near_dup(recent, item["author"], body):
                 continue  # OCR 噪声重复：同一帖子识别文字略有差异
             recent.append([item["author"], norm_for_dup(body)])
+            # 「匿名」是完整署名（树洞原样显示），其余代号补「某同学」前缀
+            author = item["author"] if item["author"] == "匿名" else f"某同学{item['author']}"
             fresh_items.append({
                 "external_id": external_id,
-                "author": f"某同学{item['author']}",
+                "author": author,
                 "title": body[:32] + ("…" if len(body) > 32 else ""),
                 "content": body + (f"（{item['views']}次围观）" if item["views"] else ""),
                 "url": "",
@@ -379,10 +403,16 @@ def _scrape_round(hwnd: int, tmp_shot: str, args: argparse.Namespace, seen: set,
                 "raw_item": item,  # 详情补全用：作者码等原始信息
             })
         log(f"第 {page} 屏 [{mode}]：识别 {len(parsed)} 条，新 {len(fresh_items)} 条")
+
+        # 点进帖子详情：抓完整正文 + 存「点进去后的详情页」截图（覆盖列表卡片图）。
+        # 透明置顶守卫由 run() 统一持有；用户忙碌轮（do_detail=False）不点击。
+        if do_detail and page_regions:
+            _detail_round(hwnd, tmp_shot, args, page_regions, fresh_items, seen, budget)
+
         if page < args.pages:
             scroll(hwnd, -120, random.randint(3, 5))
             time.sleep(random.uniform(2.0, 3.5))
-    return fetched, fresh_items, regions
+    return fetched, fresh_items
 
 
 def _save_detail_card(shot_path: str, lines: list, eid: str) -> None:
@@ -427,17 +457,35 @@ def _author_near(a: str, b: str) -> bool:
     return diffs <= 1
 
 
+def _return_from_detail(hwnd: int) -> None:
+    """从详情页返回列表：确认还在详情页才点返回箭头，最多重试 2 次。
+
+    不用 ensure_home_latest：列表向下滚动后「最新/新回」tab 不在 OCR 首屏，
+    home 判定会误判、连续点返回箭头有退出小程序的风险。
+    """
+    for _ in range(2):
+        shot = snap_path("leave")
+        capture(hwnd, shot, background=True)
+        lines = ocr_lines(shot)
+        if _page_kind("\n".join(ln["text"] for ln in lines)) != "detail":
+            return
+        click_back(hwnd)
+        time.sleep(1.0)
+
+
 def _detail_round(hwnd: int, tmp_shot: str, args: argparse.Namespace,
-                  regions: list, fresh_items: list, seen: set) -> None:
+                  regions: list, fresh_items: list, seen: set, budget: dict) -> None:
     """点进帖子详情页：抓完整正文 + 存详情截图（覆盖列表卡片图）。
 
     候选：本轮新帖、被「全文」截断的帖、以及冷却到期的可见帖——
     让当前列表的每条帖子最终都拿到详情全文与详情截图（界面点开
-    不再出现「暂无原帖截图」）。每轮最多 detail_limit 条。
+    不再出现「暂无原帖截图」）。budget["left"] 为本轮剩余点击数
+    （--detail-limit，跨屏共享）。点击坐标基于 tmp_shot（当前屏），
+    必须在翻页前调用。
     仅在全屏守卫（透明置顶）内调用——真实点击期间窗口不可见、不抢焦点。
     已在库的帖子通过 update 事件补全，新帖直接改待发字段。
     """
-    limit = int(getattr(args, "detail_limit", 3))
+    limit = int(budget.get("left", 0))
     if limit <= 0 or not regions:
         return
     fresh_by_eid = {fi["external_id"]: fi for fi in fresh_items if not fi.get("_emitted")}
@@ -449,6 +497,7 @@ def _detail_round(hwnd: int, tmp_shot: str, args: argparse.Namespace,
             break
     if not candidates:
         return
+    budget["left"] = max(0, limit - len(candidates))
     log(f"[detail] 本轮点进 {len(candidates)} 条帖子详情")
 
     for r in candidates:
@@ -467,14 +516,17 @@ def _detail_round(hwnd: int, tmp_shot: str, args: argparse.Namespace,
         capture(hwnd, shot2, background=not args.foreground)
         d_lines = ocr_lines(shot2)
         d_text = "\n".join(ln["text"] for ln in d_lines)
-        if _page_kind(d_text) != "detail":
-            log(f"[detail] 点击未进入详情页（{_page_kind(d_text)}），跳过 {eid}")
-            ensure_home_latest(hwnd)
-            time.sleep(1.0)
+        kind = _page_kind(d_text)
+        if kind != "detail":
+            log(f"[detail] 点击未进入详情页（{kind}），跳过 {eid}")
+            # 误入其它子页才返回；列表滚动态识别为 unknown，不动它
+            if kind in ("hot", "match"):
+                click_back(hwnd)
+                time.sleep(1.0)
             continue
         d_posts = parse_posts(d_text)
         if not d_posts:
-            ensure_home_latest(hwnd)
+            _return_from_detail(hwnd)
             time.sleep(1.0)
             continue
         # 作者码校验（模糊）：详情页第一帖作者应与点击目标一致，防止
@@ -485,12 +537,12 @@ def _detail_round(hwnd: int, tmp_shot: str, args: argparse.Namespace,
         want = r.get("author") or ""
         if d_author != "同学" and want and want != "同学" and not _author_near(d_author, want):
             log(f"[detail] 详情作者 {d_author!r} 与目标 {want!r} 不符，跳过 {eid[:14]}")
-            ensure_home_latest(hwnd)
+            _return_from_detail(hwnd)
             time.sleep(1.0)
             continue
         body, drop = trim_garbage(d_posts[0]["content"])
         if drop or not body or len(body) < 2:
-            ensure_home_latest(hwnd)
+            _return_from_detail(hwnd)
             time.sleep(1.0)
             continue
         body = body.strip()
@@ -517,8 +569,8 @@ def _detail_round(hwnd: int, tmp_shot: str, args: argparse.Namespace,
             })
             _detail_cooldown[eid] = time.time()  # 成功 → 完整冷却
             log(f"[detail] 旧帖补全 {eid[:14]}: {body[:26]}")
-        # 返回列表（点左上返回箭头，全程不可见）
-        ensure_home_latest(hwnd)
+        # 返回列表（确认在详情页才点左上返回箭头，全程不可见）
+        _return_from_detail(hwnd)
         time.sleep(1.0)
 
 
@@ -529,9 +581,11 @@ def run(args: argparse.Namespace) -> None:
     tmp_shot = snap_path("probe_shot")
     healed = False
     if args.refresh:
-        log(f"轮询间隔 {args.interval}s：每轮先拉新（新回→最新），再抓 {args.pages} 屏")
+        log(f"轮询间隔 {args.interval}s：每轮先拉新（新回→最新），再抓 {args.pages} 屏；"
+            f"用户空闲时点进帖子详情存截图（每轮 ≤{args.detail_limit} 条）")
     else:
-        log(f"轮询间隔 {args.interval}s：拉新已关闭，每轮只抓 {args.pages} 屏（按当前列表内容）")
+        log(f"轮询间隔 {args.interval}s：拉新已关闭，每轮抓 {args.pages} 屏（按当前列表内容）；"
+            f"用户空闲时点进帖子详情存截图（每轮 ≤{args.detail_limit} 条）")
 
     while True:
         started = time.time()
@@ -554,34 +608,35 @@ def run(args: argparse.Namespace) -> None:
 
             fetched = 0
             fresh_items = []
-            regions = []
-            if args.refresh and idle_seconds() >= IDLE_REFRESH_MIN:
-                # 拉新模式：整个回合（拉新点击 + 滚动 + 截屏解析 + 详情补全）
+            if idle_seconds() >= IDLE_REFRESH_MIN:
+                # 用户空闲：允许真实点击（拉新 / 点进详情存截图），整个回合
                 # 都必须在透明置顶守卫内——窗口被遮挡时 Chromium 停止绘制，
                 # 压底后再截屏只会拿到冻结旧帧。
                 with _InvisibleGuard(hwnd):
-                    # 列表只在页面 onShow 时拉新，后台久放会冻结；
-                    # 「切新回→切最新」等效退出重进，触发数据重取。
-                    if refresh_latest(hwnd, log=log):
-                        log("已触发列表拉新（新回→最新）")
-                    else:
-                        log("拉新失败，仍按当前列表抓取")
-                        if not ensure_home_latest(hwnd):
-                            log("未在「最新」主页，跳过本轮抓取")
-                            fetched = -1
+                    if args.refresh:
+                        # 列表只在页面 onShow 时拉新，后台久放会冻结；
+                        # 「切新回→切最新」等效退出重进，触发数据重取。
+                        if refresh_latest(hwnd, log=log):
+                            log("已触发列表拉新（新回→最新）")
+                        else:
+                            log("拉新失败，仍按当前列表抓取")
+                            if not ensure_home_latest(hwnd):
+                                log("未在「最新」主页，跳过本轮抓取")
+                                fetched = -1
 
                     if fetched != -1:
-                        fetched, fresh_items, regions = _scrape_round(
-                            hwnd, tmp_shot, args, seen, recent
+                        fetched, fresh_items = _scrape_round(
+                            hwnd, tmp_shot, args, seen, recent, do_detail=True
                         )
-                        # 点进帖子详情：抓完整正文 + 详情截图（新帖与「全文」截断帖）
-                        _detail_round(hwnd, tmp_shot, args, regions, fresh_items, seen)
             else:
-                # 用户正在操作鼠标，或拉新关闭：本轮不点击、不碰窗口样式，
+                # 用户正在操作鼠标：本轮不点击、不碰窗口样式，
                 # 纯后台截屏抓取当前列表内容（不抢鼠标、不干扰用户操作）。
                 if args.refresh:
-                    log(f"用户空闲 {idle_seconds():.0f}s < {IDLE_REFRESH_MIN:.0f}s，本轮跳过拉新点击，仅抓当前列表")
-                fetched, fresh_items, regions = _scrape_round(hwnd, tmp_shot, args, seen, recent)
+                    log(f"用户空闲 {idle_seconds():.0f}s < {IDLE_REFRESH_MIN:.0f}s，"
+                        f"本轮跳过拉新与详情点击，仅抓当前列表")
+                fetched, fresh_items = _scrape_round(
+                    hwnd, tmp_shot, args, seen, recent, do_detail=False
+                )
 
             if fetched == -1:
                 if args.once:
@@ -637,11 +692,12 @@ def main() -> None:
                         help="轮询间隔（秒），跟随界面「轮询间隔（秒）」")
     parser.add_argument("--refresh", action="store_true",
                         help="开启「切新回→最新」拉新（模拟点击 tab 触发列表重取）；"
-                             "默认关闭，按当前列表内容抓取")
+                             "默认关闭，按当前列表内容抓取（不影响详情截图采集）")
     parser.add_argument("--once", action="store_true", help="只抓取一次后退出")
     parser.add_argument("--pages", type=int, default=1, help="每轮抓取屏数（滚动翻页）")
     parser.add_argument("--detail-limit", type=int, default=3,
-                        help="每轮点进详情页的帖子数上限（新帖 + 被「全文」截断的帖）")
+                        help="每轮点进详情页的帖子数上限（新帖+「全文」截断帖+冷却到期帖，"
+                             "跨屏共享）；空闲即采集详情页截图，与 --refresh 无关")
     parser.add_argument("--foreground", action="store_true",
                         help="调试用：后台截屏失败时允许前台全屏回退（会抢焦点）；默认纯后台不抢焦点")
     args = parser.parse_args()

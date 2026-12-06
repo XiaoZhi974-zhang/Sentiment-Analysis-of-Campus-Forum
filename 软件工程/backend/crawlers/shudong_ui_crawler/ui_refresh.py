@@ -210,11 +210,13 @@ def frame_diff(path_a: str, path_b: str, crop_top: float = 0.3) -> float:
     return sum(ImageStat.Stat(ImageChops.difference(a, b)).mean) / 3.0
 
 
-def tab_state(path: str) -> str:
+def tab_state(path: str, anchor_y: Optional[float] = None) -> str:
     """检测 tab 蓝色下划线当前在哪个 tab 下，返回 '最新' / '新回' / '?'。
 
     这是「点击是否真的切了 tab」的可靠判据（不受两页内容相同影响）。
-    下划线是选中 tab 文字下方的蓝色短条；按比例定位，适配任意截屏尺寸。
+    下划线是选中 tab 文字下方的蓝色细线（实测 3~4px 高、几十像素宽）。
+    以 tab 文字为锚点（anchor_y），只扫描文字下方 4~44px 的窄带——
+    热门话题卡片的蓝色图标在上方区域，宽范围扫描会被淹没误判。
     """
     try:
         im = Image.open(path).convert("RGB")
@@ -222,19 +224,22 @@ def tab_state(path: str) -> str:
         return "?"
     w, h = im.size
     arr = im.load()
-    y0, y1 = int(h * 0.375), int(h * 0.425)
+    if anchor_y is None:
+        y0, y1 = int(h * 0.34), int(h * 0.40)  # 兜底：tab 常见位置
+    else:
+        y0, y1 = int(anchor_y + 4), int(anchor_y + 44)
 
     def blue_score(x0f, x1f):
         n = 0
-        for y in range(y0, y1):
+        for y in range(max(0, y0), min(h, y1)):
             for x in range(int(w * x0f), int(w * x1f)):
                 r, g, b = arr[x, y]
                 if b > 120 and b - r > 40 and b - g > 20:
                     n += 1
         return n
 
-    s_new = blue_score(0.04, 0.18)   # 「最新」
-    s_xh = blue_score(0.24, 0.40)   # 「新回」
+    s_new = blue_score(0.04, 0.18)   # 「最新」（实测下划线在 9~15% 屏宽）
+    s_xh = blue_score(0.35, 0.55)   # 「新回」（实测下划线在 40~47% 屏宽）
     if s_new > 20 and s_new > s_xh * 2:
         return "最新"
     if s_xh > 20 and s_xh > s_new * 2:
@@ -406,32 +411,42 @@ def _page_kind(text: str) -> str:
     return "unknown"
 
 
-def ensure_home_latest(hwnd: int, max_back: int = 3) -> bool:
-    """确保停在「中财树洞-最新」主页；不在则逐级返回（全程不可见点击）。"""
+def click_back(hwnd: int) -> bool:
+    """点迷你程序左上返回箭头（暗像素质心，跳过左缘暗边框）。全程不可见。"""
     path = snap_path("back")
+    capture(hwnd, path)
+    im = Image.open(path).convert("L")
+    arr = im.load()
+    w, h = im.size
+    x0, x1 = 20, max(40, int(w * 0.16))
+    y0, y1 = int(h * 0.03), int(h * 0.10)
+    sx = sy = n = 0
+    for y in range(y0, y1):
+        for x in range(x0, x1):
+            if arr[x, y] < 128:
+                sx += x
+                sy += y
+                n += 1
+    ix, iy = (sx / n, sy / n) if n >= 8 else (43.0, 70.0)
+    scr = img_to_screen(hwnd, path, ix, iy)
+    with _InvisibleGuard(hwnd):
+        real_click(scr[0], scr[1], wait=1.6)
+    time.sleep(0.5)
+    return True
+
+
+def ensure_home_latest(hwnd: int, max_back: int = 3) -> bool:
+    """确保停在「中财树洞-最新」主页；不在则逐级返回（全程不可见点击）。
+
+    注意：home 判定依赖「最新/新回」tab 行出现在 OCR 首屏——列表向下滚动后
+    tab 行滚出视野会被误判。只适用于已知在子页面/列表顶部的场景
+    （如 refresh 前置校验）；列表滚动位置不定时不要用（会误点返回箭头）。
+    """
     for _ in range(max_back + 1):
         text = snap_ocr(hwnd, "nav")
         if _page_kind(text) == "home":
             return True
-        # 点迷你程序左上返回箭头（暗像素质心，跳过左缘暗边框）
-        capture(hwnd, path)
-        im = Image.open(path).convert("L")
-        arr = im.load()
-        w, h = im.size
-        x0, x1 = 20, max(40, int(w * 0.16))
-        y0, y1 = int(h * 0.03), int(h * 0.10)
-        sx = sy = n = 0
-        for y in range(y0, y1):
-            for x in range(x0, x1):
-                if arr[x, y] < 128:
-                    sx += x
-                    sy += y
-                    n += 1
-        ix, iy = (sx / n, sy / n) if n >= 8 else (43.0, 70.0)
-        scr = img_to_screen(hwnd, path, ix, iy)
-        with _InvisibleGuard(hwnd):
-            real_click(scr[0], scr[1], wait=1.6)
-        time.sleep(0.5)
+        click_back(hwnd)
     text = snap_ocr(hwnd, "nav2")
     return _page_kind(text) == "home"
 
@@ -454,7 +469,6 @@ def refresh_latest(hwnd: int, log=print) -> bool:
         for attempt in (1, 2):
             path0 = snap_path("rf0")
             capture(hwnd, path0)
-            s0 = tab_state(path0)
             words = ocr_words(path0)
             c_new = find_text_center(words, "新回")
             c_old = find_text_center(words, "最新")
@@ -462,6 +476,7 @@ def refresh_latest(hwnd: int, log=print) -> bool:
                 log("[refresh] 未找到「新回/最新」tab")
                 time.sleep(0.8)
                 continue
+            s0 = tab_state(path0, c_new[1])
 
             sx_new, sy_new = img_to_screen(hwnd, path0, c_new[0], c_new[1])
             sx_old, sy_old = img_to_screen(hwnd, path0, c_old[0], c_old[1])
@@ -469,12 +484,28 @@ def refresh_latest(hwnd: int, log=print) -> bool:
             real_click(sx_new, sy_new, wait=1.6)
             path1 = snap_path("rf1")
             capture(hwnd, path1)
-            s1 = tab_state(path1)
+            # 切到「新回」后页面布局会变（热门话题区块高度不同），
+            # 重新定位「新回」（作下划线扫描锚点）与「最新」（作点击目标）。
+            words1 = ocr_words(path1)
+            c_new1 = find_text_center(words1, "新回")
+            c_old1 = find_text_center(words1, "最新")
+            s1 = tab_state(path1, c_new1[1] if c_new1 else None)
+            if c_old1:
+                sx_old, sy_old = img_to_screen(hwnd, path1, c_old1[0], c_old1[1])
 
             real_click(sx_old, sy_old, wait=2.5)   # 这一下触发列表重取
             path2 = snap_path("rf2")
             capture(hwnd, path2)
-            s2 = tab_state(path2)
+            words2 = ocr_words(path2)
+            c_new2 = find_text_center(words2, "新回")
+            s2 = tab_state(path2, c_new2[1] if c_new2 else None)
+            if s2 == "?":
+                # 页面可能还在切换渲染（tab 栏空白），多等再截一次
+                time.sleep(1.2)
+                capture(hwnd, path2)
+                words2 = ocr_words(path2)
+                c_new2 = find_text_center(words2, "新回")
+                s2 = tab_state(path2, c_new2[1] if c_new2 else None)
 
             moved = (s1 != s0) or (s2 != s1)
             if s2 == "最新" and moved:
