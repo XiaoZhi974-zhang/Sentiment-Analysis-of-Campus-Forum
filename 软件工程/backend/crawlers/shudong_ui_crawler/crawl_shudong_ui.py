@@ -169,13 +169,33 @@ def _strip_noise_prefix(body: str) -> str:
 
     只剥「单汉字+标点」或纯标点前缀，且剥除后剩余正文仍有 ≥4 汉字——
     「救命，我的饭卡丢了」这类二字感叹开头不受影响。
+    循环剥离（最多 3 次），连续多个碎片也能清干净。
     """
-    m = re.match(r"^([一-鿿][，,。．.！？!?]|[，,。．.！？!?]+)\s*", body)
-    if not m:
-        return body
-    rest = body[m.end():]
-    if len(re.findall(r"[一-鿿]", rest)) >= 4:
-        return rest
+    for _ in range(3):
+        m = re.match(r"^([一-鿿][，,。．.！？!?]|[，,。．.！？!?]+)\s*", body)
+        if not m:
+            break
+        rest = body[m.end():]
+        if len(re.findall(r"[一-鿿]", rest)) < 4:
+            break
+        body = rest
+    return body
+
+
+def _strip_noise_suffix(body: str) -> str:
+    """剥离句尾碎片后缀：后一帖开头误贴到本句尾（如「…qq号 啦，」）。
+
+    只剥「1~3 汉字+逗号」结尾的碎片（正常帖几乎不会以汉字+逗号收尾），
+    且剥除后剩余正文仍有 ≥4 汉字。
+    """
+    for _ in range(3):
+        m = re.search(r"[一-鿿]{1,3}[，,]\s*$", body)
+        if not m:
+            break
+        rest = body[: m.start()].rstrip()
+        if len(re.findall(r"[一-鿿]", rest)) < 4:
+            break
+        body = rest
     return body
 
 
@@ -417,8 +437,9 @@ def _scrape_round(hwnd: int, tmp_shot: str, args: argparse.Namespace, seen: set,
             if drop or not body or len(body) < 2:
                 parsed_items.append((item, "", True))
                 continue
-            # 句首碎片前缀剥离（前帖折行尾巴如「啦，」）
+            # 句首/句尾碎片剥离（前帖折行尾巴如「啦，」误贴）
             body = _strip_noise_prefix(body)
+            body = _strip_noise_suffix(body)
             # 缝合拆分：正文含已知帖内容时在边界截断
             body = _strip_known_suffix(body, recent)
             if len(body) < 2:
