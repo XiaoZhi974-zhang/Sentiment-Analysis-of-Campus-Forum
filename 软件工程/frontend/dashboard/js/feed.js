@@ -190,7 +190,16 @@
   }
 
   CM.onFeed(function (message) {
-    if (message.type !== 'post' || !message.post) return;
+    if (!message.post) return;
+    if (message.type === 'post_update') {
+      // 爬虫点进详情补全正文后：原位替换，实时显示完整内容
+      const idx = state.all.findIndex(function (item) { return item.id === message.post.id; });
+      if (idx === -1) return;
+      state.all[idx] = message.post;
+      render();
+      return;
+    }
+    if (message.type !== 'post') return;
     const exists = state.all.some(function (item) { return item.id === message.post.id; });
     if (exists) return;
     state.all.unshift(message.post);

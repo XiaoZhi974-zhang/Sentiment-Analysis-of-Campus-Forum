@@ -402,6 +402,17 @@ def _detail_due(eid: str) -> bool:
     return time.time() - _detail_cooldown.get(eid, 0.0) >= DETAIL_COOLDOWN_SEC
 
 
+def _author_near(a: str, b: str) -> bool:
+    """作者码近似比较：OCR 在列表/详情两次识别常把相似字符读混
+    （O/0、I/1、l/1 等），完全相等才通过会导致补全全部被跳过。"""
+    if a == b:
+        return True
+    if len(a) != len(b):
+        return False
+    diffs = sum(1 for x, y in zip(a, b) if x != y)
+    return diffs <= 1
+
+
 def _detail_round(hwnd: int, tmp_shot: str, args: argparse.Namespace,
                   regions: list, fresh_items: list, seen: set) -> None:
     """点进帖子详情页：抓完整正文 + 存详情截图（覆盖列表卡片图）。
@@ -452,11 +463,13 @@ def _detail_round(hwnd: int, tmp_shot: str, args: argparse.Namespace,
             ensure_home_latest(hwnd)
             time.sleep(1.0)
             continue
-        # 作者码校验：详情页第一帖作者应与点击目标一致，防止列表在
-        # 截屏与点击之间被刷新重排后点错相邻帖子、内容张冠李戴。
+        # 作者码校验（模糊）：详情页第一帖作者应与点击目标一致，防止
+        # 列表在截屏与点击之间被刷新重排后点错相邻帖子、内容张冠李戴。
+        # 允许 1 个字符差异（OCR 相似字符 O/0、I/1 等在两次识别中读混）；
+        # 目标作者未知（置顶帖/无头帖记作「同学」）时不校验。
         d_author = d_posts[0].get("author") or ""
         want = r.get("author") or ""
-        if d_author != "同学" and want and d_author != want:
+        if d_author != "同学" and want and want != "同学" and not _author_near(d_author, want):
             log(f"[detail] 详情作者 {d_author!r} 与目标 {want!r} 不符，跳过 {eid[:14]}")
             ensure_home_latest(hwnd)
             time.sleep(1.0)

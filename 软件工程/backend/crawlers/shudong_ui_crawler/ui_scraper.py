@@ -270,10 +270,14 @@ RE_HEAD = re.compile(r"某同(?:学)?\s*(?P<author>[A-Za-z0-9'、．.]{2,16})")
 RE_AUTHOR_CODE = re.compile(r"(?P<author>[A-Za-z0-9]{6,12})\s*$")
 # 围观数 OCR 常见变体：次围观 / 次闱观 / 次雨观 / 次闱呗 / 次雨呗 / 次闱规
 RE_VIEWS = re.compile(r"(?P<views>\d+)\s*次(?:围观|[闱雨][观呗规])")
+# 忽略大小写：OCR 常把「寻找灵魂cp」读成「寻找灵魂CP」，大小写敏感的
+# 过滤会漏掉，导致热门话题条目被并进帖子内容
 RE_NOISE = re.compile(
     r"(最新|新回|我发|我回|我赞|热门话题|蹲蹲|置顶|全文|"
     r"\d+\s*[条项]讨论|刚\s*刚|刚刚|分配对象|霸王餐|课表查询|选课评价|"
-    r"寻找灵魂cp|每天薅羊毛|每天薅年|上课提醒|精准选课|精准选讲|选课评f)"
+    r"寻找灵魂cp|每天薅羊毛|每天薅年|上课提醒|精准选课|精准选讲|选课评f|"
+    r"别藏着掖着|快说说你的看法)",
+    re.IGNORECASE,
 )
 RE_JUNK_LINE = re.compile(r'^[\d\s@凸蹲赞评论只间转分享收藏·|>\-—_()[\]】〔〕“”"\'。．]*$')
 RE_CARD_PREFIX = re.compile(r"^\d+[》《]")   # 卡片装饰序号「6》」「9《」
@@ -425,6 +429,13 @@ def parse_posts(text: str) -> List[dict]:
         hit = _head_at_line(ln)
         if hit:
             heads.append((i, hit[0], hit[1]))
+            continue
+        # 置顶帖边界：置顶帖卡片没有「某同学+代号」作者行（作者常显示为
+        # 「lz」等短代号或无作者行），只有「置顶」徽标。以徽标行作为
+        # 帖子边界，防止置顶帖内容被并入上一篇帖子。
+        compact = re.sub(r"\s+", "", ln)
+        if compact.startswith("置顶") and len(compact) <= 8:
+            heads.append((i, "同学", 0))
 
     posts: List[dict] = []
 
