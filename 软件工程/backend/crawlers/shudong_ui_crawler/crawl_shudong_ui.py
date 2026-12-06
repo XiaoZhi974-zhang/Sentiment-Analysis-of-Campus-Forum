@@ -146,6 +146,10 @@ def trim_garbage(body: str):
     """图片帖 OCR 乱码处理，返回 (处理后的正文, 是否应丢弃)。"""
     hits = [(i, ch) for i, ch in enumerate(body) if ch in OCR_GARBAGE_CHARS]
     if not hits:
+        # 无汉字且字母数字很少的符号串（如置顶徽标被 OCR 读成「» 、L」）
+        # 视为垃圾丢弃；正常帖子必有汉字（纯英文长帖兜底保留）
+        if not re.search(r"[一-鿿]", body) and len(re.findall(r"[A-Za-z0-9]", body)) < 8:
+            return None, True
         return body, False
     distinct = {ch for _, ch in hits}
     dense = len(hits) >= 2 and (hits[-1][0] - hits[0][0]) < 15
@@ -161,10 +165,15 @@ def is_near_dup(recent: list, author: str, content: str) -> bool:
     """与近期帖比对：正文高度相似（或互含）→ 判为 OCR 噪声重复。
 
     同作者相似度 ≥0.8 即判重；作者代号被 OCR 读歪时放宽为任意作者 ≥0.9。
+    顶部被截断帖常多出/少掉开头的「的」「了」等单字，比较时允许
+    一方去掉首字再比（去重更稳，避免「的各类考试…」重复入库）。
     """
     key = norm_for_dup(content)
     if len(key) < 4:
         return False
+    key_variants = {key}
+    if len(key) > 4:
+        key_variants.add(key[1:])
     for entry in recent:
         if not entry:
             continue
@@ -172,14 +181,19 @@ def is_near_dup(recent: list, author: str, content: str) -> bool:
         if not text:
             continue
         same_author = entry[0] == author
-        short, long_ = (text, key) if len(text) <= len(key) else (key, text)
-        if same_author and len(short) >= 10 and short in long_:
-            return True  # 截断/多识别出的子串
-        if abs(len(text) - len(key)) > max(8, int(0.35 * max(len(text), len(key)))):
-            continue
-        ratio = SequenceMatcher(None, text, key).ratio()
-        if ratio >= (0.8 if same_author else 0.9):
-            return True
+        text_variants = {text}
+        if len(text) > 4:
+            text_variants.add(text[1:])
+        for t in text_variants:
+            for k in key_variants:
+                short, long_ = (t, k) if len(t) <= len(k) else (k, t)
+                if same_author and len(short) >= 10 and short in long_:
+                    return True  # 截断/多识别出的子串
+                if abs(len(t) - len(k)) > max(8, int(0.35 * max(len(t), len(k)))):
+                    continue
+                ratio = SequenceMatcher(None, t, k).ratio()
+                if ratio >= (0.8 if same_author else 0.9):
+                    return True
     return False
 
 
