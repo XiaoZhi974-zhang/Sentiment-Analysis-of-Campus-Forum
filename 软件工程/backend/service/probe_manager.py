@@ -54,9 +54,11 @@ HUYOU_MAX_INTERVAL = 10.0
 Broadcast = Callable[[dict[str, Any]], Awaitable[None]]
 
 # 各采集脚本的额外参数（树洞一屏仅约 2 帖，多抓几屏提高覆盖率）。
-# 树洞小程序列表只在 onShow 时拉新，后台窗口是冻结快照：
-# --refresh 每轮「切新回→最新」触发列表重取，新帖才会出现在首屏并被抓到。
+# 「点新回→点最新」拉新保持关闭（用户要求）：不带 --refresh，树洞不做 tab 切换，
+# 按当前列表内容抓取；详情页截图采集与拉新解耦，用户空闲时自动点进帖子存图。
 SCRIPT_EXTRA_ARGS: dict[Path, list[str]] = {
+    # --refresh：每轮「切新回→最新」触发列表重取（小程序列表只在 onShow 拉新，
+    # 后台窗口是冻结快照，不刷新就永远看不到新帖）
     # --detail-limit 5：每轮点进详情补全的帖子数上限（新帖+截断帖+冷却到期帖）
     SHUDONG_SCRIPT: ["--pages", "3", "--refresh", "--detail-limit", "5"],
 }
