@@ -147,9 +147,11 @@ def trim_garbage(body: str):
     """图片帖 OCR 乱码处理，返回 (处理后的正文, 是否应丢弃)。"""
     hits = [(i, ch) for i, ch in enumerate(body) if ch in OCR_GARBAGE_CHARS]
     if not hits:
-        # 无汉字且字母数字很少的符号串（如置顶徽标被 OCR 读成「» 、L」）
-        # 视为垃圾丢弃；正常帖子必有汉字（纯英文长帖兜底保留）
-        if not re.search(r"[一-鿿]", body) and len(re.findall(r"[A-Za-z0-9]", body)) < 8:
+        # 过短碎片丢弃：折行残留（如「照啊」）、纯符号、置顶徽标乱码
+        # （「» 、L」）。汉字 <4 且字母数字 <8 的正文不可能是完整帖子。
+        han = len(re.findall(r"[一-鿿]", body))
+        alnum = len(re.findall(r"[A-Za-z0-9]", body))
+        if han < 4 and alnum < 8:
             return None, True
         return body, False
     distinct = {ch for _, ch in hits}
@@ -160,6 +162,30 @@ def trim_garbage(body: str):
     if len(re.findall(r"[一-鿿]", prefix)) >= 6:
         return prefix.strip(" ·|>凸@．,，。、"), False
     return None, True
+
+
+def _strip_known_suffix(body: str, recent: list) -> str:
+    """缝合拆分：正文里若包含近期已入库帖子的内容（作者行漏识别导致
+    两帖缝在一起），在边界处截断，只保留前半新帖部分。
+
+    例：「雪宝…欢迎大家来拍 gyj老师的回归分析咋学」中「gyj老师的
+    回归分析咋学」是已知帖 → 截断为「雪宝…欢迎大家来拍」。
+    截断后的帖子会走详情补全拿到完整正文，不受影响。
+    """
+    loose = re.sub(r"[^\w一-鿿]+", "", body, flags=re.U)
+    for entry in recent:
+        text = entry[1] or ""
+        if len(text) < 8:
+            continue
+        idx = loose.find(text)
+        if idx <= 0:
+            continue
+        prefix = loose[:idx]
+        if len(re.findall(r"[一-鿿]", prefix)) < 4:
+            continue
+        cut = int(len(body) * idx / max(1, len(loose)))
+        return body[:cut].rstrip(" ·|>凸@．,，。、…")
+    return body
 
 
 def is_near_dup(recent: list, author: str, content: str) -> bool:
@@ -376,6 +402,12 @@ def _scrape_round(hwnd: int, tmp_shot: str, args: argparse.Namespace, seen: set,
             if drop or not body or len(body) < 2:
                 parsed_items.append((item, "", True))
                 continue
+            # 缝合拆分：正文含已知帖内容时在边界截断
+            body = _strip_known_suffix(body, recent)
+            if len(body) < 2:
+                parsed_items.append((item, "", True))
+                continue
+            item["content"] = body  # 后续 fresh_items/卡片区域用截断后的正文
             parsed_items.append((item, make_external_id(item["author"], body), False))
 
         # 卡片截图：所有可见帖都存图（老帖也能看图），按解析顺序对应头行
