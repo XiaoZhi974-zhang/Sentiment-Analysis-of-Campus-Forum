@@ -295,10 +295,20 @@
     const overlay = document.createElement('div');
     overlay.className = 'fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-6';
     overlay.setAttribute('role', 'dialog');
-    overlay.setAttribute('aria-label', '树洞原帖截图');
+    overlay.setAttribute('aria-label', '树洞原帖');
+    // 有截图 → 显示原帖截图；无截图（历史帖）→ 渲染成树洞样式的文本卡片
+    const body = post.has_card
+      ? '<img src="/api/posts/' + post.id + '/card" alt="树洞原帖截图" class="block w-full">'
+      : '<div class="px-5 py-4">' +
+        '<p class="text-sm font-semibold text-gray-800 dark:text-gray-100">' + escapeHtml(post.author || '匿名') + '</p>' +
+        '<p class="mt-0.5 text-xs text-gray-400">' + escapeHtml((post.published_at || '').slice(0, 19).replace('T', ' ') || '时间未知') + '</p>' +
+        '<h3 class="mt-3 whitespace-pre-line text-base font-medium leading-relaxed text-gray-900 dark:text-gray-50">' + escapeHtml(post.title || '') + '</h3>' +
+        '<p class="mt-2 whitespace-pre-line text-sm leading-relaxed text-gray-600 dark:text-gray-300">' + escapeHtml(post.content || '') + '</p>' +
+        '<p class="mt-4 border-t border-gray-100 pt-2 text-xs text-gray-400 dark:border-gray-800">该帖暂无原帖截图（截图功能上线前的历史帖），展示为文字内容。</p>' +
+        '</div>';
     overlay.innerHTML =
       '<div class="relative max-h-[90vh] w-[540px] max-w-full overflow-auto rounded-2xl bg-white shadow-2xl dark:bg-boxdark">' +
-      '<img src="/api/posts/' + post.id + '/card" alt="树洞原帖截图" class="block w-full">' +
+      body +
       '<button type="button" class="absolute right-3 top-3 flex h-8 w-8 items-center justify-center rounded-full bg-black/50 text-base text-white hover:bg-black/70" aria-label="关闭">✕</button>' +
       '</div>';
     function close() {

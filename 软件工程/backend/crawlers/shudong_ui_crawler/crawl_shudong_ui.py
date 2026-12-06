@@ -390,11 +390,23 @@ def _save_detail_card(shot_path: str, lines: list, eid: str) -> None:
         log(f"详情截图保存失败 {eid}: {exc}")
 
 
+# 详情补全冷却（秒）：同一帖子点进详情的间隔，避免每轮重复点击。
+# 冷却期内跳过（新帖与「全文」截断帖不受冷却限制）。
+DETAIL_COOLDOWN_SEC = 1800.0
+_detail_cooldown: dict = {}
+
+
+def _detail_due(eid: str) -> bool:
+    return time.time() - _detail_cooldown.get(eid, 0.0) >= DETAIL_COOLDOWN_SEC
+
+
 def _detail_round(hwnd: int, tmp_shot: str, args: argparse.Namespace,
                   regions: list, fresh_items: list, seen: set) -> None:
     """点进帖子详情页：抓完整正文 + 存详情截图（覆盖列表卡片图）。
 
-    候选：本轮新帖 + 列表中被「全文」截断的帖，每轮最多 detail_limit 条。
+    候选：本轮新帖、被「全文」截断的帖、以及冷却到期的可见帖——
+    让当前列表的每条帖子最终都拿到详情全文与详情截图（界面点开
+    不再出现「暂无原帖截图」）。每轮最多 detail_limit 条。
     仅在全屏守卫（透明置顶）内调用——真实点击期间窗口不可见、不抢焦点。
     已在库的帖子通过 update 事件补全，新帖直接改待发字段。
     """
@@ -404,7 +416,7 @@ def _detail_round(hwnd: int, tmp_shot: str, args: argparse.Namespace,
     fresh_by_eid = {fi["external_id"]: fi for fi in fresh_items if not fi.get("_emitted")}
     candidates = []
     for r in regions:
-        if r["eid"] in fresh_by_eid or r.get("truncated"):
+        if r["eid"] in fresh_by_eid or r.get("truncated") or _detail_due(r["eid"]):
             candidates.append(r)
         if len(candidates) >= limit:
             break
@@ -414,6 +426,7 @@ def _detail_round(hwnd: int, tmp_shot: str, args: argparse.Namespace,
 
     for r in candidates:
         eid = r["eid"]
+        _detail_cooldown[eid] = time.time()  # 无论成败都记冷却，避免每轮重复点击
         try:
             im = Image.open(tmp_shot)
             ix = im.width // 2
