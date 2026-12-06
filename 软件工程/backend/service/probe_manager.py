@@ -57,7 +57,8 @@ Broadcast = Callable[[dict[str, Any]], Awaitable[None]]
 # 树洞小程序列表只在 onShow 时拉新，后台窗口是冻结快照：
 # --refresh 每轮「切新回→最新」触发列表重取，新帖才会出现在首屏并被抓到。
 SCRIPT_EXTRA_ARGS: dict[Path, list[str]] = {
-    SHUDONG_SCRIPT: ["--pages", "3", "--refresh"],
+    # --detail-limit 5：每轮点进详情补全的帖子数上限（新帖+截断帖+冷却到期帖）
+    SHUDONG_SCRIPT: ["--pages", "3", "--refresh", "--detail-limit", "5"],
 }
 
 
