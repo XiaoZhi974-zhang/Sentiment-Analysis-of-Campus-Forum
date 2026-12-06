@@ -321,7 +321,7 @@
     recentCache.forEach(function (post) {
       if (String(post.id) !== String(postId)) return;
       if (post.url) {
-        window.open(post.url, '_blank', 'noopener');
+        CM.openCard(post);  // 狐友帖：弹窗展示帖子详情（正文+评论）
       } else if ((post.external_id || '').indexOf('ui:') === 0) {
         CM.openCard(post);  // 有截图显示截图，无截图渲染文字卡片
       }

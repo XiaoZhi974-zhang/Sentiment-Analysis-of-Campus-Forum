@@ -300,26 +300,17 @@
     }
   }
 
-  // ---------- 树洞原帖卡片弹窗 ----------
+  // ---------- 原帖卡片弹窗（树洞截图 / 狐友详情） ----------
   function openCard(post) {
     if (!post || !post.id) return;
     const overlay = document.createElement('div');
     overlay.className = 'fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-6';
     overlay.setAttribute('role', 'dialog');
-    overlay.setAttribute('aria-label', '树洞原帖');
-    // 有截图 → 显示原帖截图；无截图（历史帖）→ 渲染成树洞样式的文本卡片
-    const body = post.has_card
-      ? '<img src="/api/posts/' + post.id + '/card" alt="树洞原帖截图" class="block w-full">'
-      : '<div class="px-5 py-4">' +
-        '<p class="text-sm font-semibold text-gray-800 dark:text-gray-100">' + escapeHtml(post.author || '匿名') + '</p>' +
-        '<p class="mt-0.5 text-xs text-gray-400">' + escapeHtml((post.published_at || '').slice(0, 19).replace('T', ' ') || '时间未知') + '</p>' +
-        '<h3 class="mt-3 whitespace-pre-line text-base font-medium leading-relaxed text-gray-900 dark:text-gray-50">' + escapeHtml(post.title || '') + '</h3>' +
-        '<p class="mt-2 whitespace-pre-line text-sm leading-relaxed text-gray-600 dark:text-gray-300">' + escapeHtml(post.content || '') + '</p>' +
-        '<p class="mt-4 border-t border-gray-100 pt-2 text-xs text-gray-400 dark:border-gray-800">该帖暂无原帖截图（截图功能上线前的历史帖），展示为文字内容。</p>' +
-        '</div>';
+    overlay.setAttribute('aria-label', '帖子详情');
+    const isHuyou = (post.external_id || '').indexOf('huyou:') === 0;
     overlay.innerHTML =
       '<div class="relative max-h-[90vh] w-[540px] max-w-full overflow-auto rounded-2xl bg-white shadow-2xl dark:bg-boxdark">' +
-      body +
+      '<div class="card-body px-5 py-4"><p class="text-sm text-gray-400">加载中…</p></div>' +
       '<button type="button" class="absolute right-3 top-3 flex h-8 w-8 items-center justify-center rounded-full bg-black/50 text-base text-white hover:bg-black/70" aria-label="关闭">✕</button>' +
       '</div>';
     function close() {
@@ -335,6 +326,49 @@
     overlay.querySelector('button').addEventListener('click', close);
     document.addEventListener('keydown', onEsc);
     document.body.appendChild(overlay);
+    const body = overlay.querySelector('.card-body');
+
+    if (isHuyou) {
+      // 狐友帖：正文用库内全文，评论实时拉取狐友公开接口
+      api('/api/posts/' + post.id + '/detail').then(function (data) {
+        const p = data.post || post;
+        const comments = data.comments;
+        const circleUrl = data.circle_url || p.url;
+        let chtml;
+        if (comments === null) {
+          chtml = '<p class="text-xs text-gray-400">评论加载失败</p>';
+        } else if (!comments.length) {
+          chtml = '<p class="text-xs text-gray-400">暂无评论</p>';
+        } else {
+          chtml = comments.slice(0, 30).map(function (c) {
+            return '<div class="border-t border-gray-100 py-2 dark:border-gray-800">' +
+              '<b class="text-xs text-gray-700 dark:text-gray-200">' + escapeHtml(c.author || '匿名') + '</b>' +
+              '<p class="mt-0.5 whitespace-pre-line text-xs text-gray-600 dark:text-gray-300">' + escapeHtml(c.content) + '</p></div>';
+          }).join('');
+        }
+        body.innerHTML =
+          '<div class="flex items-center justify-between gap-2">' +
+          '<p class="text-sm font-semibold text-gray-800 dark:text-gray-100">' + escapeHtml(p.author || '匿名') + '</p>' +
+          '<a href="' + escapeHtml(circleUrl) + '" target="_blank" rel="noopener noreferrer" class="text-xs font-medium text-brand-500 hover:text-brand-600">在狐友打开 ↗</a>' +
+          '</div>' +
+          '<p class="mt-0.5 text-xs text-gray-400">' + escapeHtml((p.published_at || '').slice(0, 19).replace('T', ' ')) + '</p>' +
+          '<p class="mt-3 whitespace-pre-line text-sm leading-relaxed text-gray-700 dark:text-gray-200">' + escapeHtml(p.content || '') + '</p>' +
+          '<h4 class="mt-4 text-xs font-semibold text-gray-500 dark:text-gray-400">评论</h4>' + chtml;
+      }).catch(function () {
+        body.innerHTML = '<p class="text-sm text-gray-500">详情加载失败，请稍后重试。</p>' +
+          '<a href="' + escapeHtml(post.url) + '" target="_blank" rel="noopener noreferrer" class="text-sm font-medium text-brand-500">在狐友打开 ↗</a>';
+      });
+      return;
+    }
+
+    // 树洞帖：有截图 → 显示原帖截图；无截图（历史帖）→ 渲染文字卡片
+    body.innerHTML = post.has_card
+      ? '<img src="/api/posts/' + post.id + '/card" alt="树洞原帖截图" class="block w-full" style="margin:0 -20px;width:calc(100% + 40px)">'
+      : '<p class="text-sm font-semibold text-gray-800 dark:text-gray-100">' + escapeHtml(post.author || '匿名') + '</p>' +
+        '<p class="mt-0.5 text-xs text-gray-400">' + escapeHtml((post.published_at || '').slice(0, 19).replace('T', ' ') || '时间未知') + '</p>' +
+        '<h3 class="mt-3 whitespace-pre-line text-base font-medium leading-relaxed text-gray-900 dark:text-gray-50">' + escapeHtml(post.title || '') + '</h3>' +
+        '<p class="mt-2 whitespace-pre-line text-sm leading-relaxed text-gray-600 dark:text-gray-300">' + escapeHtml(post.content || '') + '</p>' +
+        '<p class="mt-4 border-t border-gray-100 pt-2 text-xs text-gray-400 dark:border-gray-800">该帖暂无原帖截图（截图功能上线前的历史帖），展示为文字内容。</p>';
   }
 
   // ---------- 页面壳 ----------

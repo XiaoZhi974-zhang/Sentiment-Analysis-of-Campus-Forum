@@ -219,6 +219,36 @@ def api_post_card(post_id: int) -> FileResponse:
     return FileResponse(card, media_type="image/png")
 
 
+@app.get("/api/posts/{post_id}/detail")
+def api_post_detail(post_id: int) -> dict:
+    """狐友帖详情：正文取库内全文，评论实时拉取狐友公开接口。
+
+    狐友 Web 端没有帖子级深链（?feedId= 参数不被前端消费，只会打开
+    圈子总页），所以界面内弹窗展示该帖详情（正文 + 评论 + 圈子链接）。
+    """
+    post = db.get_post(post_id)
+    if not post:
+        raise HTTPException(status_code=404, detail="帖子不存在")
+    xid = post.get("external_id") or ""
+    if not xid.startswith("huyou:"):
+        raise HTTPException(status_code=404, detail="该接口仅支持狐友（中财论坛）帖子")
+    feed_id = xid[len("huyou:"):]
+    comments = None
+    try:
+        from crawlers.huyou_circle_crawler.huyou_client import (
+            HuyouClient,
+            fetch_comments,
+        )
+        comments = fetch_comments(HuyouClient(timeout=10), feed_id, limit=50)
+    except Exception:  # noqa: BLE001 - 评论拉取失败不阻塞详情展示
+        comments = None
+    return {
+        "post": post,
+        "comments": comments,
+        "circle_url": f"https://w.sohu.com/circle/1144391077613218304?feedId={feed_id}",
+    }
+
+
 @app.post("/api/posts/{post_id}/risk")
 def api_set_risk(post_id: int, payload: RiskIn) -> dict:
     if payload.risk_level not in {"low", "medium", "high"}:
