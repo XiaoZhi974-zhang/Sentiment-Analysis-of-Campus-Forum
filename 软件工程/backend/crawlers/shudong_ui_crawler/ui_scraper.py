@@ -439,31 +439,61 @@ def parse_posts(text: str) -> List[dict]:
 
     posts: List[dict] = []
 
-    def _make_post(seg: str, author: str) -> dict | None:
-        """一段 OCR 文本 → 帖子 dict（含发布时间提取）。"""
-        published_at, span = extract_published_at(seg)
-        if span is not None:
-            # 时间串从正文中剔除，避免污染帖子内容
-            seg = seg[: span[0]] + " " + seg[span[1]:]
-        body, views = _body_from_seg(seg)
-        if len(body) < 2:
-            return None
-        return {"author": author, "content": body, "views": views,
-                "published_at": published_at}
+    def _make_posts(seg: str, author: str) -> List[dict]:
+        """一段 OCR 文本 → 帖子列表（含发布时间提取与围观数边界拆分）。
+
+        置顶帖没有可识别的作者行，其徽标又常被 OCR 读成乱码（如「» 、L」），
+        内容会被并进上一篇帖子。以「N次围观」行为界：段内第一个围观数
+        之后若还有实质内容，说明段内混入了下一篇帖子，就地拆开——
+        前半归当前作者（无围观数时围观记 None），后半归「同学」。
+        """
+        views_hits = list(RE_VIEWS.finditer(seg))
+        split_at = None
+        if views_hits:
+            first = views_hits[0]
+            tail = seg[first.end():]
+            if len(re.findall(r"[一-鿿A-Za-z]", tail)) >= 2:
+                split_at = first
+
+        parts = []
+        if split_at is not None:
+            seg_a = seg[: split_at.start()]
+            seg_b = seg[split_at.end():]
+            # 只有一段围观数时，它属于后半（置顶帖）；两段以上则前半
+            # 也保留自己的围观数（第一个匹配）
+            views_a = None
+            if len(views_hits) >= 2:
+                views_a = int(views_hits[0].group("views"))
+            parts.append((seg_a, author, views_a))
+            parts.append((seg_b, "同学", None))
+        else:
+            parts.append((seg, author, None))
+
+        out = []
+        for part, part_author, part_views in parts:
+            published_at, span = extract_published_at(part)
+            if span is not None:
+                part = part[: span[0]] + " " + part[span[1]:]
+            body, views = _body_from_seg(part)
+            if part_views is not None:
+                views = part_views
+            if len(body) < 2:
+                continue
+            out.append({"author": part_author, "content": body, "views": views,
+                        "published_at": published_at})
+        return out
 
     # 顶部无头块：首个头之前常是被截断作者行的帖子（如 OCR 丢头的置顶/最新帖）
     pre_end = heads[0][0] if heads else len(lines)
-    post = _make_post("\n".join(lines[:pre_end]), "同学")
-    if post and _han_count(post["content"]) >= 8:
-        posts.append(post)
+    for post in _make_posts("\n".join(lines[:pre_end]), "同学"):
+        if _han_count(post["content"]) >= 8:
+            posts.append(post)
 
     for idx, (line_i, author, hend) in enumerate(heads):
         seg_lines = [lines[line_i][hend:]]
         end_i = heads[idx + 1][0] if idx + 1 < len(heads) else len(lines)
         seg_lines.extend(lines[line_i + 1:end_i])
-        post = _make_post("\n".join(seg_lines), author)
-        if post:
-            posts.append(post)
+        posts.extend(_make_posts("\n".join(seg_lines), author))
     return posts
 
 
