@@ -196,7 +196,7 @@ def _round_sleep(started: float, interval: float) -> float:
 # 用户正在操作鼠标时只做纯截屏抓取（不碰鼠标、不改窗口样式），
 # 避免抢鼠标、避免守卫样式与用户点击互相干扰。
 # 可用环境变量 SHUDONG_IDLE_MIN 覆盖（0 = 调试时不设门槛）。
-IDLE_REFRESH_MIN = float(os.environ.get("SHUDONG_IDLE_MIN", "15") or 15)
+IDLE_REFRESH_MIN = float(os.environ.get("SHUDONG_IDLE_MIN", "6") or 6)
 
 
 def idle_seconds() -> float:
@@ -391,8 +391,10 @@ def _save_detail_card(shot_path: str, lines: list, eid: str) -> None:
 
 
 # 详情补全冷却（秒）：同一帖子点进详情的间隔，避免每轮重复点击。
-# 冷却期内跳过（新帖与「全文」截断帖不受冷却限制）。
+# 成功补全后 30 分钟不再点；失败/跳过 5 分钟后重试（提高覆盖成功率）。
+# 新帖与「全文」截断帖不受冷却限制。
 DETAIL_COOLDOWN_SEC = 1800.0
+DETAIL_RETRY_SEC = 300.0
 _detail_cooldown: dict = {}
 
 
@@ -426,7 +428,7 @@ def _detail_round(hwnd: int, tmp_shot: str, args: argparse.Namespace,
 
     for r in candidates:
         eid = r["eid"]
-        _detail_cooldown[eid] = time.time()  # 无论成败都记冷却，避免每轮重复点击
+        _detail_cooldown[eid] = time.time() - DETAIL_COOLDOWN_SEC + DETAIL_RETRY_SEC
         try:
             im = Image.open(tmp_shot)
             ix = im.width // 2
@@ -474,6 +476,7 @@ def _detail_round(hwnd: int, tmp_shot: str, args: argparse.Namespace,
             fi["content"] = body
             if published:
                 fi["published_at"] = published
+            _detail_cooldown[eid] = time.time()  # 成功 → 完整冷却
             log(f"[detail] 新帖补全 {eid[:14]}: {body[:26]}")
         elif eid in seen:
             emit({
@@ -485,6 +488,7 @@ def _detail_round(hwnd: int, tmp_shot: str, args: argparse.Namespace,
                     "published_at": published or None,
                 },
             })
+            _detail_cooldown[eid] = time.time()  # 成功 → 完整冷却
             log(f"[detail] 旧帖补全 {eid[:14]}: {body[:26]}")
         # 返回列表（点左上返回箭头，全程不可见）
         ensure_home_latest(hwnd)
