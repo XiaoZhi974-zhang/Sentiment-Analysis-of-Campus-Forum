@@ -138,7 +138,7 @@
       const post = state.all.find(function (p) { return String(p.id) === String(art.dataset.clickPost); });
       if (!post) return;
       if (post.url) {
-        window.open(post.url, '_blank', 'noopener');
+        CM.openCard(post);  // 狐友帖：弹窗展示帖子详情（正文+评论）
         return;
       }
       if ((post.external_id || '').indexOf('ui:') === 0) {
