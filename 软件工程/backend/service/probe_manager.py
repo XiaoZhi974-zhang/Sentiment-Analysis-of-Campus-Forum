@@ -38,18 +38,12 @@ SOURCE_SCRIPTS: dict[str, list[Path]] = {
     "shudong_ui": [SHUDONG_SCRIPT],
 }
 
-# 各采集脚本的轮询间隔下限（秒）。
-# 狐友是公开接口（单次请求约 100ms，无登录态），保证实时抓取：
-#   实际间隔 = min(界面「轮询间隔」, HUYOU_MAX_INTERVAL)，不低于下限——
-#   界面间隔调得再大，狐友也按 ≤10s 拉新，新帖秒级进库；
-# 树洞完全跟随界面「轮询间隔（秒）」（不实时可接受），下限与界面输入框一致（5 秒）。
+# 各采集脚本的轮询间隔下限（秒），与界面输入框下限（5 秒）一致。
+# 狐友与树洞均完全跟随界面「轮询间隔（秒）」。
 SCRIPT_MIN_INTERVAL: dict[Path, float] = {
-    HUYOU_SCRIPT: 5.0,   # 狐友：实时拉新，下限 5 秒
-    SHUDONG_SCRIPT: 5.0,  # 树洞：跟随界面「轮询间隔（秒）」
+    HUYOU_SCRIPT: 5.0,
+    SHUDONG_SCRIPT: 5.0,
 }
-
-# 狐友实时抓取间隔上限（秒）。树洞不实时无所谓，狐友必须实时。
-HUYOU_MAX_INTERVAL = 10.0
 
 Broadcast = Callable[[dict[str, Any]], Awaitable[None]]
 
@@ -65,14 +59,8 @@ SCRIPT_EXTRA_ARGS: dict[Path, list[str]] = {
 
 
 def eff_interval_for(script: Path, interval: float) -> float:
-    """算出某采集脚本的实际轮询间隔（秒）。
-
-    狐友：min(界面间隔, HUYOU_MAX_INTERVAL)，再抬到下限——保证实时；
-    其余：max(界面间隔, 下限)——完全跟随界面设置。
-    """
+    """算出某采集脚本的实际轮询间隔（秒）：完全跟随界面设置，不低于下限。"""
     lo = SCRIPT_MIN_INTERVAL.get(script, 5.0)
-    if script == HUYOU_SCRIPT:
-        return max(lo, min(float(interval), HUYOU_MAX_INTERVAL))
     return max(float(interval), lo)
 
 
