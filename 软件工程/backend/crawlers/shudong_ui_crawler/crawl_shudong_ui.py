@@ -580,10 +580,13 @@ def _detail_round(hwnd: int, tmp_shot: str, args: argparse.Namespace,
             sx, sy = img_to_screen(hwnd, tmp_shot, ix, iy)
         except OSError:
             continue
-        real_click(sx, sy, wait=2.5)
-        time.sleep(1.2)
-        shot2 = snap_path("detail")
-        capture(hwnd, shot2, background=not args.foreground)
+        # 每次详情点击单独开守卫（透明置顶几秒即还原），
+        # 守卫覆盖点击+详情页截屏（Chromium 抬顶后才恢复绘制）
+        with _InvisibleGuard(hwnd):
+            real_click(sx, sy, wait=2.5)
+            time.sleep(1.2)
+            shot2 = snap_path("detail")
+            capture(hwnd, shot2, background=not args.foreground)
         d_lines = ocr_lines(shot2)
         d_text = "\n".join(ln["text"] for ln in d_lines)
         kind = _page_kind(d_text)
@@ -679,11 +682,11 @@ def run(args: argparse.Namespace) -> None:
             fetched = 0
             fresh_items = []
             if idle_seconds() >= IDLE_REFRESH_MIN:
-                # 用户空闲：允许真实点击（拉新 / 点进详情存截图），整个回合
-                # 都必须在透明置顶守卫内——窗口被遮挡时 Chromium 停止绘制，
-                # 压底后再截屏只会拿到冻结旧帧。
-                with _InvisibleGuard(hwnd):
-                    if args.refresh:
+                # 用户空闲：允许真实点击（拉新 / 点进详情存截图）。
+                # 守卫只覆盖点击瞬间，截屏解析在守卫外——窗口透明置顶
+                # 的时间降到最短，用户随时可以正常点击小程序。
+                if args.refresh:
+                    with _InvisibleGuard(hwnd):
                         # 列表只在页面 onShow 时拉新，后台久放会冻结；
                         # 「切新回→切最新」等效退出重进，触发数据重取。
                         if refresh_latest(hwnd, log=log):
@@ -694,10 +697,10 @@ def run(args: argparse.Namespace) -> None:
                                 log("未在「最新」主页，跳过本轮抓取")
                                 fetched = -1
 
-                    if fetched != -1:
-                        fetched, fresh_items = _scrape_round(
-                            hwnd, tmp_shot, args, seen, recent, do_detail=True
-                        )
+                if fetched != -1:
+                    fetched, fresh_items = _scrape_round(
+                        hwnd, tmp_shot, args, seen, recent, do_detail=True
+                    )
             else:
                 # 用户正在操作鼠标：本轮不点击、不碰窗口样式，
                 # 纯后台截屏抓取当前列表内容（不抢鼠标、不干扰用户操作）。
