@@ -164,6 +164,21 @@ def trim_garbage(body: str):
     return None, True
 
 
+def _strip_noise_prefix(body: str) -> str:
+    """剥离句首碎片前缀：前一帖折行尾巴误贴到本句首（如「啦，」）。
+
+    只剥「单汉字+标点」或纯标点前缀，且剥除后剩余正文仍有 ≥4 汉字——
+    「救命，我的饭卡丢了」这类二字感叹开头不受影响。
+    """
+    m = re.match(r"^([一-鿿][，,。．.！？!?]|[，,。．.！？!?]+)\s*", body)
+    if not m:
+        return body
+    rest = body[m.end():]
+    if len(re.findall(r"[一-鿿]", rest)) >= 4:
+        return rest
+    return body
+
+
 def _strip_known_suffix(body: str, recent: list) -> str:
     """缝合拆分：正文里若包含近期已入库帖子的内容（作者行漏识别导致
     两帖缝在一起），在边界处截断，只保留前半新帖部分。
@@ -402,6 +417,8 @@ def _scrape_round(hwnd: int, tmp_shot: str, args: argparse.Namespace, seen: set,
             if drop or not body or len(body) < 2:
                 parsed_items.append((item, "", True))
                 continue
+            # 句首碎片前缀剥离（前帖折行尾巴如「啦，」）
+            body = _strip_noise_prefix(body)
             # 缝合拆分：正文含已知帖内容时在边界截断
             body = _strip_known_suffix(body, recent)
             if len(body) < 2:
