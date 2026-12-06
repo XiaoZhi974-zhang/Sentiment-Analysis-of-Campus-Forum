@@ -142,8 +142,7 @@
         return;
       }
       if ((post.external_id || '').indexOf('ui:') === 0) {
-        if (post.has_card) CM.openCard(post);
-        else CM.toast('该帖子暂无原帖截图（仅当前树洞列表可见的帖子有）');
+        CM.openCard(post);  // 有截图显示截图，无截图渲染文字卡片
       }
     });
 
