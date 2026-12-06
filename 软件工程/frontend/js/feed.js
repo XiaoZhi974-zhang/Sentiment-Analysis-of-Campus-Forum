@@ -124,8 +124,8 @@
   }
 
   function bindFilters() {
-    // 点帖子卡片：狐友帖 → 新标签页打开原帖；树洞帖 → 弹原帖截图
-    // （无截图的提示说明）；点「查看原帖」按钮直接弹窗。
+    // 点帖子卡片：狐友帖 → 新标签页打开原帖网页（openCard 内部跳转）；
+    // 树洞帖 → 弹原帖截图（无截图的提示说明）；点「查看原文」链接直接开原帖。
     $('feed-list').addEventListener('click', function (event) {
       const btn = event.target.closest('[data-card-id]');
       if (btn) {
@@ -138,7 +138,7 @@
       const post = state.all.find(function (p) { return String(p.id) === String(art.dataset.clickPost); });
       if (!post) return;
       if (post.url) {
-        CM.openCard(post);  // 狐友帖：弹窗展示帖子详情（正文+评论）
+        CM.openCard(post);  // 狐友帖：新标签页打开原帖网页（openCard 内部跳转）
         return;
       }
       if ((post.external_id || '').indexOf('ui:') === 0) {

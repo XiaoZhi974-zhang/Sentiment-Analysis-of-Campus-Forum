@@ -306,7 +306,7 @@
     }
   });
 
-  // 最新帖子：点整行 → 狐友帖开原帖链接、树洞帖弹原帖截图（无截图则提示）
+  // 最新帖子：点整行 → 狐友帖新标签页跳转原帖网页、树洞帖弹原帖截图（无截图则提示）
   $('recent-posts').addEventListener('click', function (event) {
     const btn = event.target.closest('[data-card-id]');
     if (btn) {
@@ -321,7 +321,7 @@
     recentCache.forEach(function (post) {
       if (String(post.id) !== String(postId)) return;
       if (post.url) {
-        CM.openCard(post);  // 狐友帖：弹窗展示帖子详情（正文+评论）
+        CM.openCard(post);  // 狐友帖：新标签页打开原帖网页（openCard 内部跳转）
       } else if ((post.external_id || '').indexOf('ui:') === 0) {
         CM.openCard(post);  // 有截图显示截图，无截图渲染文字卡片
       }

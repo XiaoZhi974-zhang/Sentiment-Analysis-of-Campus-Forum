@@ -268,6 +268,16 @@ RE_HEAD = re.compile(r"某同(?:学)?\s*(?P<author>[A-Za-z0-9'、．.]{2,16})")
 # OCR 经常把 "某同学 XXXX" 读成乱码前缀+代号（如「禾《0」'子．J VVCHXLII」），
 # 以「行尾 6~12 位代号」兜底识别帖子头（要求行内中文很少，避免正文行尾英文误判）
 RE_AUTHOR_CODE = re.compile(r"(?P<author>[A-Za-z0-9]{6,12})\s*$")
+# 匿名帖头行：没有「某同学+代号」，只有「匿名」+ 右侧时间戳（刚刚/N分钟前/日期等）。
+# 此前不被识别为帖子边界 → 匿名帖整卡被并进上一张帖的截图区域（截屏混入其它帖子），
+# 正文也带「匿 名」前缀混进邻帖。行尾只放行时间词/非汉字噪声（⋮ 等），
+# 「匿名举报了他」这类正文行不会误判成头行。
+RE_ANON_HEAD = re.compile(
+    r"^\s*(匿\s*名)\s*(?:"
+    r"刚刚|昨天|前天|\d+\s*分钟前|\d+\s*小时前|\d+\s*天前|"
+    r"\d{1,2}[-/月:.：]\d{1,2}(?:\s*\d{1,2}:\d{2})?"
+    r")?\s*[^一-鿿A-Za-z]{0,6}\s*$"
+)
 # 围观数 OCR 常见变体：次围观 / 次闱观 / 次雨观 / 次闱呗 / 次雨呗 / 次闱规
 RE_VIEWS = re.compile(r"(?P<views>\d+)\s*次(?:围观|[闱雨][观呗规])")
 # 模糊版：OCR 常把数字读成字母（8→H/B、0→O、1→l/I、9→g、5→S），
@@ -412,9 +422,20 @@ def _head_at_line(line: str) -> tuple[str, int] | None:
     m = RE_HEAD.search(line)
     if m:
         return m.group("author"), m.end()
+    m = RE_ANON_HEAD.match(re.sub(r"\s+", "", line))
+    if m:
+        # 结束位置按原文算（「匿 名」中间可能有 OCR 空格），供切正文用
+        m2 = re.match(r"\s*匿\s*名", line)
+        return "匿名", (m2.end() if m2 else len(line))
     m = RE_AUTHOR_CODE.search(line)
     if m and _han_count(line) <= 4:   # 只数汉字：OCR 乱码标点不算正文
         return m.group("author"), m.end()
+    # 置顶帖边界：置顶帖卡片没有「某同学+代号」作者行（作者常显示为
+    # 「lz」等短代号或无作者行），只有「置顶」徽标。以徽标行作为帖子边界，
+    # 防止置顶帖内容被并入上一篇帖子（parse_posts 与卡片裁剪共用此判定）。
+    compact = re.sub(r"\s+", "", line)
+    if compact.startswith("置顶") and len(compact) <= 8:
+        return "同学", 0
     return None
 
 

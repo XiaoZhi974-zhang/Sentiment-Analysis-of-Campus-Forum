@@ -289,14 +289,19 @@
     }
   }
 
-  // ---------- 原帖卡片弹窗（树洞截图 / 狐友详情） ----------
+  // ---------- 原帖卡片（树洞截图弹窗 / 狐友帖跳转原帖网页） ----------
   function openCard(post) {
     if (!post || !post.id) return;
+    const isHuyou = (post.external_id || '').indexOf('huyou:') === 0;
+    if (isHuyou && post.url) {
+      // 狐友是网站：点击帖子直接在新标签页打开原帖网页，不再弹窗
+      window.open(post.url, '_blank', 'noopener');
+      return;
+    }
     const overlay = document.createElement('div');
     overlay.className = 'fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-6';
     overlay.setAttribute('role', 'dialog');
     overlay.setAttribute('aria-label', '帖子详情');
-    const isHuyou = (post.external_id || '').indexOf('huyou:') === 0;
     overlay.innerHTML =
       '<div class="relative max-h-[90vh] w-[540px] max-w-full overflow-auto rounded-2xl bg-white shadow-2xl dark:bg-boxdark">' +
       '<div class="card-body px-5 py-4"><p class="text-sm text-gray-400">加载中…</p></div>' +
