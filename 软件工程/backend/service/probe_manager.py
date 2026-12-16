@@ -8,7 +8,7 @@
   campus_wall（校园墙）→ 同时运行 huyou + shudong_ui 两个爬虫，事件统一以
                           campus_wall 入库，前端合并显示为「校园墙」
   huyou / shudong_ui   → 单独运行对应爬虫（调试用）
-未登记的 source 回退到 计算机网络/probe/probe.py（兼容旧的 smth / baidu / mock 启动方式）。
+未登记的 source 回退到 网络测试模块/probe/probe.py（兼容旧的 smth / baidu / mock 启动方式）。
 所有脚本输出相同的 JSON Lines 事件协议，可整链路复用。
 """
 
@@ -27,7 +27,7 @@ import db
 from service.sentiment import analyze
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
-PROBE_PATH = BACKEND_DIR.parents[1] / "计算机网络" / "probe" / "probe.py"
+PROBE_PATH = BACKEND_DIR.parents[1] / "网络测试模块" / "probe" / "probe.py"
 HUYOU_SCRIPT = BACKEND_DIR / "crawlers" / "huyou_circle_crawler" / "crawl_huyou_circle.py"
 SHUDONG_SCRIPT = BACKEND_DIR / "crawlers" / "shudong_ui_crawler" / "crawl_shudong_ui.py"
 

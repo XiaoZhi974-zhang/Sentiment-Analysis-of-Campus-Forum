@@ -3,7 +3,7 @@
 | 文件 | 职责 | 负责人 |
 |---|---|---|
 | `sentiment.py` | 中文情感分析：正向/负向/危机词典，输出 `{sentiment, score, keywords, risk_level, reason}`；`crisis_check` 识别高风险表达并给出转介建议 | 成员 4 |
-| `probe_manager.py` | 探针子进程管理：启动 `计算机网络/probe/probe.py`，逐行读取 JSON Lines，分析入库并广播 | 成员 3 / 4 |
+| `probe_manager.py` | 探针子进程管理：启动 `网络测试模块/probe/probe.py`，逐行读取 JSON Lines，分析入库并广播 | 成员 3 / 4 |
 | `ws.py` | WebSocket 连接集合与广播，单个连接异常不影响其他连接 | 成员 4 |
 | `ai_proxy.py` | AI 代理：OpenAI 兼容接口流式对话与非流式 `complete()`；无 Key 或网络异常时走本地规则回复 / 抛 `AIUnavailable` 由调用方降级 | 成员 4 |
 | `analysis_data.py` | 分析窗口快照（去 author/url、正文截断）、情绪与风险统计、关键词热度、逐小时趋势 | 成员 4 |

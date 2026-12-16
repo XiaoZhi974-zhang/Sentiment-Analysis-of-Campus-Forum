@@ -2,7 +2,7 @@
 """狐友·中财圈子定时爬虫入口（探针协议版）。
 
 按 JSON Lines 输出事件到 stdout，供 backend/service/probe_manager.py 消费，
-与 计算机网络/probe/probe.py 的事件协议完全一致：
+与 网络测试模块/probe/probe.py 的事件协议完全一致：
 
   {"type": "post", "source": "huyou", "external_id": "huyou:1498...",
    "author": "...", "title": "...", "content": "...", "url": "",

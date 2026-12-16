@@ -1,4 +1,4 @@
-# 计算机网络部分
+# 网络测试模块
 
 本目录承载"网络通信与可靠数据获取"的实现，对应知识点：HTTP 条件请求（ETag / Last-Modified / 304）、字符集协商与解码、超时与指数退避重连、JSON Lines 流式事件、数据去重。
 
@@ -27,7 +27,7 @@
 ## 运行
 
 ```bash
-cd 计算机网络/probe
+cd 网络测试模块/probe
 python probe.py --source smth --interval 20          # 持续轮询
 python probe.py --source baidu --interval 30 --once  # 只抓一次
 python probe.py --source mock --interval 5           # 离线演示
