@@ -32,7 +32,7 @@ pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
 uvicorn main:app --host 127.0.0.1 --port 8000
 ```
 
-首次启动自动建库、写入演示数据，并默认拉起 `计算机网络/probe/probe.py`。
+首次启动自动建库、写入演示数据，并默认拉起 `网络测试模块/probe/probe.py`。
 
 ## 测试
 
