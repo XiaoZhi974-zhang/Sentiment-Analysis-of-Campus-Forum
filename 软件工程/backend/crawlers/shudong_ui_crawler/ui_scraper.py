@@ -263,8 +263,9 @@ def normalize(text: str) -> str:
     return text
 
 
-# 帖子以 "某同学+代号" 开头；"次围观" 在卡片底部，窗口截屏时常被截断 → 作可选
-RE_HEAD = re.compile(r"某同(?:学)?\s*(?P<author>[A-Za-z0-9'、．.]{2,16})")
+# 帖子以 "某同学+代号" 开头；"次围观" 在卡片底部，窗口截屏时常被截断 → 作可选。
+# 匿名帖作者显示为「某美眉同学XXXX」（美眉=匿名标记），一并识别。
+RE_HEAD = re.compile(r"某(?:美眉)?同(?:学)?\s*(?P<author>[A-Za-z0-9'、．.]{2,16})")
 # OCR 经常把 "某同学 XXXX" 读成乱码前缀+代号（如「禾《0」'子．J VVCHXLII」），
 # 以「行尾 6~12 位代号」兜底识别帖子头（要求行内中文很少，避免正文行尾英文误判）
 RE_AUTHOR_CODE = re.compile(r"(?P<author>[A-Za-z0-9]{6,12})\s*$")
@@ -450,8 +451,22 @@ def parse_posts(text: str) -> List[dict]:
     """
     text = normalize(text)
     lines = text.splitlines()
+
+    # 定位 tab 栏（最新/新回/我发/我回/我赞）：tab 以上是标题、推荐大图帖
+    # 与热门话题卡片（不属于最新列表，跳过）；tab 以下才是最新列表，
+    # 其中的帖子即使作者行漏识别，也要按围观数边界拆出来。
+    TAB_WORDS = {"最新", "新回", "我发", "我回", "我赞"}
+    tab_line = None
+    for i, ln in enumerate(lines):
+        compact = re.sub(r"\s+", "", ln)
+        if compact in TAB_WORDS and len(compact) <= 6:
+            tab_line = i
+            break
+
     heads: list[tuple[int, str, int]] = []  # (行号, author, 头结束列)
     for i, ln in enumerate(lines):
+        if tab_line is not None and i <= tab_line:
+            continue  # tab 栏及其以上（标题/推荐帖/热门话题）不参与解析
         hit = _head_at_line(ln)
         if hit:
             heads.append((i, hit[0], hit[1]))
@@ -510,10 +525,14 @@ def parse_posts(text: str) -> List[dict]:
                         "published_at": published_at})
         return out
 
-    # 「热门话题」区块位于「最新」tab 上方（含推荐大图帖 + 话题卡片，
-    # 卡片右侧带 > 箭头），不属于最新列表。该区块没有「某同学+代号」
-    # 作者行，此前被当作无头帖抓取，导致热门话题内容混进帖子。
-    # 现在直接跳过：只提取第一个作者行之后的「最新」列表帖子。
+    # tab 栏以下、第一个作者行之前的帖子（作者行漏识别的情况）：
+    # 作为「同学」段落解析，由围观数边界拆分成独立帖子。
+    if tab_line is not None:
+        pre_end = heads[0][0] if heads else len(lines)
+        for post in _make_posts("\n".join(lines[tab_line + 1:pre_end]), "同学"):
+            if _han_count(post["content"]) >= 8:
+                posts.append(post)
+
     for idx, (line_i, author, hend) in enumerate(heads):
         seg_lines = [lines[line_i][hend:]]
         end_i = heads[idx + 1][0] if idx + 1 < len(heads) else len(lines)
